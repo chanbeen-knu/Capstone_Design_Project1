@@ -297,14 +297,14 @@ function PieBreakdown({ rows, title, groupedTotal }) {
   </figure>;
 }
 
-function Breakdown({ rows, label, title, showTable, total, groupedTotal }) {
+function Breakdown({ rows, label, title, showTable, groupedTotal }) {
   if (!rows?.length) return null;
   const yearly = label === '연도';
   const tableRows = yearly ? [...rows].sort((a, b) => String(a.label).localeCompare(String(b.label), 'ko', { numeric: true })) : rows;
   const percent = rows.some(row => Number.isFinite(row.percent));
   return <div className="answer-breakdown">
     <h4 className={yearly ? 'answer-year-heading' : undefined}>{title}</h4>
-    {yearly ? <YearTrend rows={rows} total={total} groupedTotal={groupedTotal}/>
+    {yearly ? <YearTrend rows={tableRows}/>
       : <PieBreakdown rows={rows} title={title} groupedTotal={groupedTotal}/>}
     <details open={showTable || !rows.some(row => validCount(row.count) && row.count > 0)}>
       <summary>표 보기 ({rows.length}개 항목)</summary>
@@ -327,7 +327,7 @@ export function StatisticsCard({ statistics, question }) {
   return <section className="answer-card answer-stats">
     <h3>사고 통계</h3>
     {validCount(total) && <p className="answer-total">조건에 맞는 사례 <strong>{countText(total)}건</strong></p>}
-    <Breakdown rows={rows} label={label} title={label + '별 사례 수'} showTable={showTable} total={total} groupedTotal={groupedTotal}/>
-    {(!rows?.length || label !== '재해종류') && <Breakdown rows={accidents} label="재해종류" title="상위 재해종류" showTable={showTable} total={total}/>}
+    <Breakdown rows={rows} label={label} title={label + '별 사례 수'} showTable={showTable} groupedTotal={groupedTotal}/>
+    {(!rows?.length || label !== '재해종류') && <Breakdown rows={accidents} label="재해종류" title="상위 재해종류" showTable={showTable}/>}
   </section>;
 }
