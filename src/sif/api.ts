@@ -5,6 +5,8 @@ export type Group = 'case' | 'context' | 'accident' | 'object' | 'hazard' | 'mea
 
 export interface SifNode {
   id: string;
+  ontologyId?: string;
+  caseCode?: string;
   name: string;
   label: string; // Neo4j 라벨 (AccidentCase, CausalObject ...) 또는 Root
   group: Group;
@@ -112,25 +114,26 @@ export function setApiBase(url: string) {
   BASE = url.replace(/\/$/, '');
 }
 
-async function get<T>(path: string, params: Record<string, string | number | null | undefined> = {}): Promise<T> {
+export async function get<T>(path: string, params: Record<string, string | number | string[] | null | undefined> = {}, signal?: AbortSignal): Promise<T> {
   const u = new URL(BASE + path, window.location.origin);
   Object.entries(params).forEach(([k, v]) => {
+    if (Array.isArray(v)) { v.forEach(value => u.searchParams.append(k, value)); return; }
     if (v !== null && v !== undefined && v !== '') u.searchParams.set(k, String(v));
   });
-  const r = await fetch(u.toString());
+  const r = await fetch(u.toString(), { signal });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json() as Promise<T>;
 }
 
 export const api = {
-  caseGraph: (id: string) => get<GraphData>(`/api/case/${encodeURIComponent(id)}`),
+  caseGraph: (id: string, signal?: AbortSignal) => get<GraphData>(`/api/case/${encodeURIComponent(id)}`, {}, signal),
   tbox: (caseId?: string) => get<GraphData>('/api/tbox', { case: caseId }),
   taxonomy: (kind: TaxonomyKind, sector: Sector, expand?: string | null, years: YearRange = {}) =>
     get<GraphData>(`/api/taxonomy/${kind}`, { sector, expand, y0: years.y0, y1: years.y1 }),
-  nodeCases: (label: string, id: string, sector: Sector, skip = 0, limit = 40, years: YearRange = {}) =>
+  nodeCases: (label: string, id: string, sector: Sector, skip = 0, limit = 40, years: YearRange = {}, exclude?: string[], signal?: AbortSignal) =>
     get<{ total: number; items: CaseItem[] }>(
       `/api/nodes/${label}/${encodeURIComponent(id)}/cases`,
-      { sector, skip, limit, y0: years.y0, y1: years.y1 },
+      { sector, skip, limit, y0: years.y0, y1: years.y1, exclude }, signal,
     ),
   nodeStats: (label: string, id: string, sector: Sector, years: YearRange = {}) =>
     get<NodeStats>(`/api/nodes/${label}/${encodeURIComponent(id)}/stats`, { sector, y0: years.y0, y1: years.y1 }),

@@ -7,6 +7,7 @@ ontology/ 파이프라인이 만든 Neo4j 스키마를 읽습니다. main.py에�
 from __future__ import annotations
 
 import re
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -110,6 +111,159 @@ def link_json(s: str, t: str, rtype: str, props: dict | None = None) -> dict:
     return {'source': s, 'target': t, 'type': rtype, 'name': REL_NAME.get(rtype, rtype),
             'derived': rtype in DERIVED or props.get('status') == '초안' or (props.get('origin') or '') not in ('', '원본'),
             **{k: v for k, v in props.items() if k in ('count', 'status', 'origin', 'note')}}
+
+
+# Classify case-owned concepts before following taxonomy and reverse synonym edges.
+# Nodes without any case provenance remain visible, including isolated ontology nodes.
+WHOLE_GRAPH_SCOPE = """
+    CALL {
+        MATCH (c:AccidentCase)
+        OPTIONAL MATCH (c)-[]->(direct)
+        UNWIND [c, direct] AS seed
+        WITH DISTINCT seed, coalesce(c.sectorCode, '') = 'M' AS manufacturing
+        MATCH (seed)-[:BROADER|MAPS_TO|DEFINED_BY*0..]->(concept)
+        WITH DISTINCT concept, manufacturing
+        OPTIONAL MATCH (term:Term)-[:REFERS_TO]->(concept)
+        UNWIND [concept, term] AS item
+        WITH item, collect(DISTINCT manufacturing) AS origins
+        WHERE item IS NOT NULL AND origins = [true]
+        RETURN collect(elementId(item)) AS scope
+    }
+    WITH scope, null AS cases
+"""
+
+CaseLimit = Annotated[int | None, Query(ge=1)]
+
+SAMPLED_CASES = """
+    MATCH (c:AccidentCase)
+    WHERE coalesce(c.sectorCode, '') <> 'M'
+    WITH c ORDER BY c.code, c.id, elementId(c) LIMIT $case_limit
+    WITH collect(c) AS cases
+"""
+
+SAMPLED_SCOPE = SAMPLED_CASES + """
+    CALL {
+        WITH cases
+        UNWIND cases AS c
+        OPTIONAL MATCH (c)-[]->(direct)
+        UNWIND [c, direct] AS seed
+        WITH DISTINCT seed
+        MATCH (seed)-[:BROADER|MAPS_TO|DEFINED_BY*0..]->(concept)
+        WITH DISTINCT concept
+        OPTIONAL MATCH (term:Term)-[:REFERS_TO]->(concept)
+        UNWIND [term, concept] AS item
+        RETURN collect(DISTINCT elementId(item)) AS scope
+    }
+"""
+
+
+def graph_query(case_limit, query, **params):
+    # Full view uses an exclusion list. Limited views include only the selected cases' graph.
+    sampled = case_limit is not None
+    scope = SAMPLED_SCOPE if sampled else WHOLE_GRAPH_SCOPE
+    return q(scope + query, sampled=sampled, case_limit=case_limit, **params)
+
+
+VISIBLE_CASE = "coalesce(c.sectorCode, '') <> 'M' AND (cases IS NULL OR c IN cases)"
+
+
+# Derived concept-to-concept links require a supporting visible case even when
+# the two endpoints are independently shared by both sectors.
+def visible_evidence(rel_type: str) -> str:
+    first, second = {
+        'MITIGATES': ('HAS_MEASURE', 'CAUSED_BY'),
+        'LEADS_TO': ('CAUSED_BY', 'HAS_ACCIDENT_TYPE'),
+    }[rel_type]
+    return (f'MATCH (a)<-[:{first}]-(c:AccidentCase)-[:{second}]->(b) '
+            f"WHERE {VISIBLE_CASE}")
+
+
+VISIBLE_LINK = "(elementId(a) IN scope) = $sampled AND (elementId(b) IN scope) = $sampled " + ''.join(
+    f"AND (type(r) <> '{kind}' OR EXISTS {{ {visible_evidence(kind)} }}) "
+    for kind in ('MITIGATES', 'LEADS_TO')
+)
+
+
+@router.get('/api/ontology/graph')
+def whole_graph(case_limit: CaseLimit = None):
+    row = graph_query(case_limit, """
+        CALL {
+            WITH scope, cases
+            MATCH (n) WHERE (elementId(n) IN scope) = $sampled
+            RETURN collect({id: elementId(n), labels: labels(n),
+                name: left(toString(coalesce(n.name, n.code, n.text, n.id)), 100)}) AS nodes
+        }
+        CALL {
+            WITH scope, cases
+            MATCH (a)-[r]->(b) WHERE """ + VISIBLE_LINK + """
+            RETURN collect({id: elementId(r), source: elementId(a), target: elementId(b),
+                type: type(r)}) AS links
+        }
+        RETURN nodes, links
+    """)[0]
+    for node in row['nodes']:
+        labels = node.pop('labels')
+        label = next((key for key in labels if key in CLASSES), next(iter(labels), ''))
+        kind, group = CLASSES.get(label, ('적재 기록' if label == 'IngestRun' else label or '미분류', 'root'))
+        node.update(kind=kind, group=group, name=node['name'] or kind)
+    return {**row, 'relations': {**REL_NAME, 'LOADED_IN': '적재 기록'}}
+
+
+@router.get('/api/ontology/graph/search')
+def whole_graph_search(term: str = Query(min_length=1), skip: int = Query(0, ge=0), case_limit: CaseLimit = None):
+    return graph_query(case_limit, """
+        MATCH (n)
+        WHERE (elementId(n) IN scope) = $sampled AND any(value IN [n.name, n.code, n.id, n.legacyId, n.text, n.summary]
+            WHERE toLower(toString(value)) CONTAINS toLower($term))
+        RETURN elementId(n) AS id, left(n.summary, 80) AS excerpt
+        ORDER BY CASE WHEN n.code = $term OR n.name = $term THEN 0 ELSE 1 END, id
+        SKIP $skip LIMIT 31
+    """, term=term, skip=skip)
+
+
+@router.get('/api/ontology/graph/detail/{kind}')
+def whole_graph_detail(kind: Literal['node', 'link'], id: str, case_limit: CaseLimit = None):
+    if kind == 'node':
+        rows = graph_query(case_limit, """
+            MATCH (n) WHERE elementId(n) = $id AND ($id IN scope) = $sampled
+            RETURN properties(n) AS props, labels(n) AS labels
+        """, id=id)
+    else:
+        rows = graph_query(case_limit, """
+            MATCH (a)-[r]->(b) WHERE elementId(r) = $id AND """ + VISIBLE_LINK + """
+            RETURN properties(r) AS props, type(r) AS type
+        """, id=id)
+    if not rows:
+        raise HTTPException(404, '선택한 항목을 찾을 수 없습니다.')
+    # Neo4j temporal values may occur in import metadata.
+    props = rows[0]['props']
+    row = rows[0]
+    case_scope = SAMPLED_CASES if case_limit is not None else "WITH null AS cases "
+    if row.get('type') in ('MITIGATES', 'LEADS_TO'):
+        props['count'] = q(case_scope + "MATCH (a)-[r]->(b) WHERE elementId(r) = $id "
+                           + visible_evidence(row['type']) + " RETURN count(DISTINCT c) AS n", id=id, case_limit=case_limit)[0]['n']
+    if 'AccidentPattern' in row.get('labels', []):
+        scoped = q(case_scope + f"""
+            MATCH (p:AccidentPattern)<-[:BELONGS_TO]-(c:AccidentCase)
+            WHERE elementId(p) = $id AND {VISIBLE_CASE}
+            WITH c.patternWork AS work, c.sectorCode AS sector, count(*) AS n
+            ORDER BY n DESC, work
+            RETURN sum(n) AS size, collect(DISTINCT sector) AS sectors,
+                   [w IN collect(work) WHERE w <> ''][..3] AS topWorks
+        """, id=id, case_limit=case_limit)[0]
+        props.update(scoped)
+    if 'IngestRun' in row.get('labels', []):
+        props['cases'] = q(case_scope + f"""
+            MATCH (n)<-[:LOADED_IN]-(c:AccidentCase)
+            WHERE elementId(n) = $id AND {VISIBLE_CASE}
+            RETURN count(DISTINCT c) AS n
+        """, id=id, case_limit=case_limit)[0]['n']
+        props.pop('newCases', None)  # Only the all-sector total is stored.
+    def display_value(value):
+        if isinstance(value, list):
+            return [display_value(part) for part in value]
+        return value.iso_format() if hasattr(value, 'iso_format') else value
+    return {key: display_value(value) for key, value in props.items()}
 
 
 @router.get('/api/ontology/health')
@@ -226,20 +380,23 @@ def _case_scope(label: str) -> str:
     return 'MATCH (c:AccidentCase)-[]->(x)-[:BROADER*0..3]->(n)'
 
 
-@router.get('/api/nodes/{label}/{node_id}/cases')
+@router.get('/api/nodes/{label}/{node_id:path}/cases')
 def node_cases(label: str, node_id: str, sector: str | None = Query(None, pattern='^(M|C)$'),
-               skip: int = 0, limit: int = Query(40, le=500), y0: int | None = None, y1: int | None = None):
+               skip: int = 0, limit: int = Query(40, le=500), y0: int | None = None, y1: int | None = None,
+               exclude: Annotated[list[str] | None, Query()] = None):
     label = check_label(label)
     scope = _case_scope(label)
+    if exclude and label != 'Term':
+        scope = 'MATCH (c:AccidentCase)-[]->()-[:BROADER|MAPS_TO*0..3]->(n)'
     rows = q(f"""
         MATCH (n:{label} {{id: $id}})
         {scope}
-        WHERE {CASE_FILTER}
-        WITH DISTINCT c ORDER BY c.year DESC, c.code
+        WHERE {CASE_FILTER} AND NOT c.id IN $exclude
+        WITH DISTINCT c ORDER BY coalesce(c.year, 0) DESC, c.code, c.id
         WITH collect(c) AS cs
         RETURN size(cs) AS total,
                [x IN cs[$skip..$skip + $limit] | {{id: x.id, code: x.code, summary: x.summary, year: x.year}}] AS items
-    """, id=node_id, sector=sector, skip=skip, limit=limit, y0=y0, y1=y1)
+    """, id=node_id, sector=sector, skip=skip, limit=limit, y0=y0, y1=y1, exclude=exclude or [])
     return rows[0] if rows else {'total': 0, 'items': []}
 
 

@@ -3,17 +3,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import SelectBox from '../components/SelectBox';
+import WholeGraph from './WholeGraph';
+import CaseGraphExplorer from './CaseGraphExplorer';
 import SifGraph from './SifGraph';
 import { GROUP_COLOR, PERSONAS, api } from './api';
 import type {
   Bucket, CaseItem, Concept, GraphData, NodeStats, PatternDetail, PatternSummary, Sector, SifNode, TaxonomyKind, YearRange,
 } from './api';
 
-type View = 'object' | 'tbox' | 'case' | 'pattern' | 'accident' | 'work' | 'hazard' | 'year' | 'height';
+type View = 'all' | 'object' | 'tbox' | 'case' | 'caseExplore' | 'pattern' | 'accident' | 'work' | 'hazard' | 'year' | 'height';
 const VIEWS: { k: View; name: string }[] = [
+  { k: 'all', name: '전체 그래프' },
   { k: 'object', name: '기인물 흐름' },
   { k: 'tbox', name: 'T-Box로 보기' },
   { k: 'case', name: '사례 그래프' },
+  { k: 'caseExplore', name: '사례 그래프 탐색' },
   { k: 'pattern', name: '사고 패턴' },
   { k: 'accident', name: '재해종류' },
   { k: 'work', name: '공종·업종' },
@@ -113,6 +117,7 @@ export interface SifExplorerProps {
 
 export default function SifExplorer({ initialCase = 'SIF-C-0001', objectView, dark = false }: SifExplorerProps) {
   const [view, setView] = useState<View>(objectView ? 'object' : 'tbox');
+  const [caseSession, setCaseSession] = useState(0);
   const [caseId, setCaseId] = useState(initialCase);
   const [sector, setSector] = useState<Sector>(null);
   const [workKind, setWorkKind] = useState<'work_type' | 'industry'>('work_type');
@@ -153,7 +158,7 @@ export default function SifExplorer({ initialCase = 'SIF-C-0001', objectView, da
 
   useEffect(() => {
     setError(null);
-    if (view === 'pattern' || view === 'object') return;
+    if (view === 'all' || view === 'caseExplore' || view === 'pattern' || view === 'object') return;
     const p = view === 'tbox' ? api.tbox(caseId) : view === 'case' ? api.caseGraph(caseId)
       : api.taxonomy(kind!, sectorOf(view), expand, view === 'year' ? {} : years);
     p.then(setData).catch((e: Error) => setError(e.message));
@@ -187,8 +192,9 @@ export default function SifExplorer({ initialCase = 'SIF-C-0001', objectView, da
 
   const openCase = useCallback((id: string) => {
     setCaseId(id);
+    setCaseSession(n => n + 1);
     setSel(null);
-    setView((v) => (v === 'tbox' ? 'tbox' : 'case'));
+    setView((v) => (v === 'tbox' || v === 'caseExplore' ? v : 'case'));
   }, []);
 
   const onNodeClick = (n: SifNode) => {
@@ -197,11 +203,12 @@ export default function SifExplorer({ initialCase = 'SIF-C-0001', objectView, da
   };
 
   return (
-    <div className="sif-explorer" style={{ color: dark ? '#E6E9ED' : '#1C2430', background: dark ? '#182630' : '#fff' }}>
+    <div className={view === 'caseExplore' ? 'sif-explorer sif-case-workspace' : 'sif-explorer'} style={{ color: dark ? '#E6E9ED' : '#1C2430', background: dark ? '#182630' : '#fff' }}>
       <aside className="sif-navigation">
         {VIEWS.map((v) => (
           <button key={v.k} style={{ ...btn(view === v.k), textAlign: 'left' }} onClick={() => { setView(v.k); setSel(null); setExpand(null); }}>{v.name}</button>
         ))}
+        {view !== 'all' && <>
         <div className="sif-navigation-label">지금 보는 사례</div>
         <div style={{ fontWeight: 600 }}>{caseId}</div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="사례 번호·기인물·개요로 찾기" style={{ padding: '6px 8px', border: '1px solid #C3C9D0', borderRadius: 6 }} />
@@ -230,9 +237,12 @@ export default function SifExplorer({ initialCase = 'SIF-C-0001', objectView, da
         <SelectBox aria-label="보는 사람" value={persona} onChange={(e) => setPersona(Number(e.target.value))} style={{ paddingBlock: 6, paddingInlineStart: 6 }}>
           {PERSONAS.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
         </SelectBox>
+        </>}
       </aside>
 
-      {view === 'object' ? (
+      {view === 'all' ? <WholeGraph dark={dark} /> : view === 'caseExplore' ? (
+        <CaseGraphExplorer key={caseSession} caseId={caseId} dark={dark} persona={persona} />
+      ) : view === 'object' ? (
         // 기인물 흐름 탭: SafeGori의 기존 GraphPanel을 가운데+오른쪽 칸 전체에 그대로 표시
         <div className="sif-object-view">{objectView}</div>
       ) : (<>
