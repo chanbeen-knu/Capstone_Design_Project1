@@ -12,6 +12,9 @@ import type { ForceGraphMethods, LinkObject, NodeObject } from 'react-force-grap
 import { FLOW_STAGES, GROUP_COLOR, PERSONAS, TBOX_LAYOUT, ridOf, stageOf } from './api';
 import type { GraphData, SifLink, SifNode } from './api';
 
+import { caseLinkKey, expansionPositions } from './caseExpansion';
+import type { CaseExpansion } from './caseExpansion';
+
 type N = NodeObject<SifNode>;
 type L = LinkObject<SifNode, SifLink>;
 
@@ -24,6 +27,9 @@ export interface SifGraphProps {
   selectedId?: string | null;
   onNodeClick?: (node: SifNode) => void;
   dark?: boolean;
+  onBackgroundClick?: () => void;
+  showCameraControls?: boolean;
+  expansion?: CaseExpansion | null;
   flow?: boolean; // 흐름 배치 (case 데이터 또는 /api/patterns/{id}/flow 데이터)
 }
 
@@ -37,8 +43,9 @@ function cut(s: string, k: number) {
   return s.length > k ? s.slice(0, k) + '…' : s;
 }
 
-export default function SifGraph({ data, mode, width, height, persona = 0, selectedId, onNodeClick, dark, flow = false }: SifGraphProps) {
+export default function SifGraph({ data, mode, width, height, persona = 0, selectedId, onNodeClick, dark, flow = false, expansion, onBackgroundClick, showCameraControls }: SifGraphProps) {
   const fg = useRef<ForceGraphMethods<N, L> | undefined>(undefined);
+  const previousNodes = useRef<N[]>([]);
   const [hover, setHover] = useState<string | null>(null);
   const ink = dark ? '#E6E9ED' : '#1C2430';
   const edge = dark ? '#7D8896' : '#8A939E';
@@ -79,13 +86,18 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
       links = links.map((l) => ({ ...l, derived: false }));
       return { nodes, links };
     }
+    const positions = expansion && expansionPositions(expansion, previousNodes.current);
     const nodes: N[] = data.nodes.map((n) => {
       const c: N = { ...n };
       if (mode === 'tbox' && TBOX_LAYOUT[n.id]) {
         c.fx = c.x = TBOX_LAYOUT[n.id][0];
         c.fy = c.y = TBOX_LAYOUT[n.id][1];
       }
-      if (mode === 'case' && n.root) {
+      const point = positions && positions.get(n.id);
+      if (point) {
+        c.fx = c.x = point.x;
+        c.fy = c.y = point.y;
+      } else if (mode === 'case' && n.root) {
         c.fx = 0;
         c.fy = 0;
       }
@@ -96,7 +108,9 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
       rid: l.rid ?? ridOf(label.get(idOf(l.source)) ?? '', l.type, label.get(idOf(l.target)) ?? ''),
     }));
     return { nodes, links };
-  }, [data, mode, flow]);
+  }, [data, mode, flow, expansion]);
+
+  useEffect(() => { previousNodes.current = graph.nodes; }, [graph]);
 
   const maxVal = useMemo(() => {
     const m: Record<number, number> = {};
@@ -110,7 +124,7 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
   const flowMax = useMemo(() => Math.max(1, ...data.nodes.map((n) => n.val ?? 0)), [data]);
   const radius = (n: SifNode) => {
     if (flow) return n.root ? 10 : n.val ? 6 + Math.sqrt(n.val / flowMax) * 8 : 7;
-    if (mode === 'case') return n.root ? 9 : n.label.endsWith('Category') || n.label === 'AccidentTypeGroup' || n.label === 'ControlLevel' ? 6 : 5;
+    if (mode === 'case') return n.root ? (expansion ? 13 : 9) : n.label.endsWith('Category') || n.label === 'AccidentTypeGroup' || n.label === 'ControlLevel' ? 6 : 5;
     if (mode === 'taxonomy') {
       const lv = n.level ?? 0;
       if (lv === 0) return 9;
@@ -133,6 +147,7 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
     const out = new Map<string, { to: string; key: string }[]>();
     const inn = new Map<string, { to: string; key: string }[]>();
     graph.links.forEach((l, i) => {
+      if (l.type === 'SAME_ATTRIBUTE') return;
       const s = idOf(l.source), t = idOf(l.target), key = `${s}|${t}|${l.type}|${i}`;
       (l as L & { _k?: string })._k = key;
       out.set(s, [...(out.get(s) ?? []), { to: t, key }]);
@@ -143,7 +158,7 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
 
   // 선택한 노드가 지금 그래프에 없으면(검색으로 고른 개념 등) 흐리게 만들지 않습니다.
   const selOnCanvas = selectedId && graph.nodes.some((n) => n.id === selectedId) ? selectedId : null;
-  const focus = hover ?? selOnCanvas ?? null;
+  const focus = showCameraControls ? selOnCanvas : hover ?? selOnCanvas ?? null;
 
   // 경로 강조: 기준 노드에서 화살표를 따라 뒤로(하위·결과 쪽), 거꾸로 앞으로(원인·사례 쪽) 이어진 노드·링크 전체.
   // 사례 노드처럼 모든 곳으로 퍼지는 허브는 앞쪽 탐색에서 거기서 멈춥니다 (그래프 전체가 켜지는 것을 막음).
@@ -173,9 +188,13 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
   }, [focus, adj, graph]);
   const keyOf = (l: L) => (l as L & { _k?: string })._k ?? '';
 
-  const nodeOn = (n: N) => !focus || chain.nodes.has(String(n.id));
+  const bridgeColor = dark ? '#8FD1EB' : '#216586';
+  const pathActive = !!expansion && focus === expansion.anchor;
+  const pathLink = (l: L) => pathActive && expansion.pathLinks.has(caseLinkKey(idOf(l.source), l.type, idOf(l.target)));
+  const nodeOn = (n: N) => pathActive ? expansion.pathNodes.has(n.id) : !focus || chain.nodes.has(String(n.id));
   const linkOn = (l: L) => {
     if (mode === 'tbox' && l.present === false) return false;
+    if (pathActive) return pathLink(l);
     if (role(l) === 2) return false;
     return !focus || chain.links.has(keyOf(l));
   };
@@ -188,9 +207,12 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
     } else {
       g.d3Force('charge')?.strength(mode === 'case' ? -260 : -120);
     }
-    const t = setTimeout(() => g.zoomToFit(400, flow ? 70 : 50), mode === 'tbox' || flow ? 60 : 900);
+    const t = setTimeout(() => {
+      if (expansion) g.zoomToFit(400, 66, n => expansion.pathNodes.has(n.id));
+      else g.zoomToFit(400, flow ? 70 : 50);
+    }, mode === 'tbox' || flow || expansion ? 60 : 900);
     return () => clearTimeout(t);
-  }, [graph, mode, flow]);
+  }, [graph, mode, flow, expansion]);
 
   // 흐름 배치의 열 제목 위치
   const stageCols = useMemo(() => {
@@ -206,22 +228,93 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
     return [...m.entries()].map(([st, v]) => ({ x: v.x, y: top - 70, name: st < 0 ? '사고' : FLOW_STAGES[st]?.name ?? '' }));
   }, [graph, flow]);
 
-  return (
+  function drawExploreLabels(ctx: CanvasRenderingContext2D, scale: number) {
+    const camera = fg.current;
+    if (!camera) return;
+    const rank = (node: N) => {
+      if (pathActive && expansion.pathNodes.has(node.id)) return node.root ? 0 : node.id === focus ? 1 : 2;
+      if (node.id === focus || node.id === hover) return 3;
+      return node.root ? 4 : 5;
+    };
+    const ordered = [...graph.nodes].sort((a, b) => rank(a) - rank(b));
+    const origin = camera.graph2ScreenCoords(0, 0);
+    const boxes = [{ left: 4, right: 170, top: 4, bottom: 46 }];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const node of ordered) {
+      const priority = rank(node), important = priority < 5;
+      if (pathActive && !important && scale < .8) continue;
+      const x = node.x ?? 0, y = node.y ?? 0;
+      const sx = x * scale + origin.x, sy = y * scale + origin.y;
+      if (sx < 0 || sx > width || sy < 0 || sy > height) continue;
+      const px = priority === 0 || node.root ? 16 : priority <= 1 ? 15 : priority <= 3 ? 14 : 11;
+      ctx.font = `${important ? 650 : 500} ${px / scale}px sans-serif`;
+      const limit = Math.min(width * .62, important ? 218 : 135);
+      let text = String(node.name);
+      while (ctx.measureText(text).width * scale > limit && text.length > 2) {
+        text = text.endsWith('…') ? text.slice(0, -2) + '…' : text.slice(0, -1) + '…';
+      }
+      const half = ctx.measureText(text).width * scale / 2 + 4;
+      const offset = radius(node) * scale + px / 2 + 5;
+      const offsets = important ? [-offset, offset, -offset-px-6, offset+px+6, -offset-2*(px+6), offset+2*(px+6)] : [-offset, offset];
+      for (const dy of offsets) {
+        const cx = Math.min(width - half - 3, Math.max(half + 3, sx));
+        const cy = sy + dy;
+        const box = { left:cx-half, right:cx+half, top:cy-px/2-3, bottom:cy+px/2+3 };
+        if (box.top < 2 || box.bottom > height - 2 || boxes.some(b =>
+          box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) continue;
+        boxes.push(box);
+        const tx = (cx - origin.x) / scale, ty = (cy - origin.y) / scale;
+        if (Math.abs(dy) > offset + 2 || Math.abs(cx - sx) > 8) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(tx, ty);
+          ctx.strokeStyle = edge;
+          ctx.lineWidth = 1 / scale;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = bg;
+        ctx.lineWidth = 5 / scale;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(text, tx, ty);
+        ctx.fillStyle = ink;
+        ctx.fillText(text, tx, ty);
+        break;
+      }
+    }
+    ctx.restore();
+  }
+
+  return (<>
+    {showCameraControls && <div className="case-camera-controls" aria-label="그래프 화면 조절">
+      <button className="case-explore-control" aria-label="그래프 확대" onClick={() => {
+        const g = fg.current;
+        if (g) g.zoom(Math.min(12, g.zoom() * 1.35), 180);
+      }}>＋</button>
+      <button className="case-explore-control" aria-label="그래프 축소" onClick={() => {
+        const g = fg.current;
+        if (g) g.zoom(Math.max(.05, g.zoom() / 1.35), 180);
+      }}>−</button>
+      <button className="case-explore-control" onClick={() => fg.current?.zoomToFit(350, 54)}>화면 맞춤</button>
+    </div>}
     <ForceGraph2D<SifNode, SifLink>
       ref={fg}
       graphData={graph}
       width={width}
       height={height}
       backgroundColor={bg}
-      dagMode={mode === 'tbox' || flow ? undefined : 'radialout'}
+      enableNodeDrag={!expansion}
+      dagMode={mode === 'tbox' || flow || expansion ? undefined : 'radialout'}
       dagLevelDistance={mode === 'case' ? 110 : 130}
       onDagError={() => undefined}
-      cooldownTicks={mode === 'tbox' || flow ? 0 : 120}
-      linkDirectionalParticles={(l) => (focus ? (chain.links.has(keyOf(l)) ? 3 : 0) : flow ? 1 : 0)}
+      cooldownTicks={mode === 'tbox' || flow || expansion ? 0 : 120}
+      linkDirectionalParticles={(l) => (showCameraControls ? 0 : focus ? (chain.links.has(keyOf(l)) ? 3 : 0) : flow ? 1 : 0)}
       linkDirectionalParticleSpeed={() => (focus ? 0.012 : 0.005)}
       linkDirectionalParticleWidth={(l) => (focus && chain.links.has(keyOf(l)) ? 4 : 2.5)}
       linkDirectionalParticleColor={() => '#D2632B'}
       onRenderFramePost={(ctx, scale) => {
+        if (showCameraControls) drawExploreLabels(ctx, scale);
         if (!flow) return;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -235,13 +328,17 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
         });
       }}
       nodeId="id"
-      nodeLabel={(n) => String(n.text ?? n.summary ?? n.name)}
+      nodeLabel={(n) => {
+        const label = String(n.text ?? n.summary ?? n.name);
+        return label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      }}
       nodeVal={(n) => radius(n)}
       onNodeHover={(n) => setHover(n ? String(n.id) : null)}
+      onBackgroundClick={onBackgroundClick ? () => { setHover(null); onBackgroundClick(); } : undefined}
       onNodeClick={(n) => onNodeClick?.(n as SifNode)}
       nodeCanvasObject={(n, ctx, scale) => {
         const on = nodeOn(n);
-        ctx.globalAlpha = on ? 1 : 0.2;
+        ctx.globalAlpha = on || expansion && n.root ? 1 : expansion ? .42 : .2;
         const color = GROUP_COLOR[n.group] ?? '#999';
         const x = n.x ?? 0, y = n.y ?? 0;
         if (mode === 'tbox') {
@@ -275,7 +372,7 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
         ctx.fill();
         if (n.id === selectedId || n.root) {
           ctx.strokeStyle = ink;
-          ctx.lineWidth = 1.5 / scale;
+          ctx.lineWidth = (expansion && n.root ? 2 : 1.5) / scale;
           ctx.stroke();
         }
         if (flow) {
@@ -293,7 +390,7 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
           return;
         }
         const lv = n.level ?? 1;
-        const showLabel = mode === 'case' || lv <= 1 || lv === 3 || data.nodes.length <= 45 || scale > 1.6 || n.id === focus;
+        const showLabel = !showCameraControls && (mode === 'case' || lv <= 1 || lv === 3 || data.nodes.length <= 45 || scale > 1.6 || n.id === focus);
         if (showLabel) {
           const fs = (lv <= 1 || n.root ? 12 : 10.5) / Math.min(scale, 2.2);
           ctx.font = `${lv <= 1 || n.root ? 600 : 400} ${fs}px sans-serif`;
@@ -321,18 +418,17 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
           ctx.fill();
         }
       }}
-      linkColor={(l) => (!linkOn(l) ? (dark ? 'rgba(125,136,150,0.12)' : 'rgba(138,147,158,0.15)') : persona && role(l) === 0 ? '#D2632B' : edge)}
-      linkWidth={(l) => (persona && role(l) === 0 ? 2 : 1)}
-      linkLineDash={(l) => (l.derived ? [4, 3] : role(l) === 1 ? [2, 3] : null)}
+      linkColor={(l) => (l.type === 'SAME_ATTRIBUTE' ? (dark ? '#B7D7EB31' : '#64788A32') : !linkOn(l) ? (dark ? 'rgba(125,136,150,0.12)' : 'rgba(138,147,158,0.15)') : pathLink(l) ? bridgeColor : persona && role(l) === 0 ? '#D2632B' : edge)}
+      linkWidth={(l) => (l.type === 'SAME_ATTRIBUTE' ? 1 : pathLink(l) ? 4 : persona && role(l) === 0 ? 2 : 1)}
+      linkLineDash={(l) => (l.type === 'SAME_ATTRIBUTE' ? [2, 5] : pathLink(l) ? null : l.derived ? [4, 3] : role(l) === 1 ? [2, 3] : null)}
       linkCurvature={(l) => (idOf(l.source) === idOf(l.target) ? 0.8 : l.type === 'LEADS_TO' || l.type === 'MITIGATES' ? 0.25 : 0)}
-      linkDirectionalArrowLength={mode === 'taxonomy' ? 0 : 4}
+      linkDirectionalArrowLength={(l) => mode === 'taxonomy' || l.type === 'SAME_ATTRIBUTE' ? 0 : 4}
       linkDirectionalArrowRelPos={1}
       linkCanvasObjectMode={() => 'after'}
       linkCanvasObject={(l, ctx, scale) => {
         const s = l.source as N, t = l.target as N;
         if (typeof s !== 'object' || typeof t !== 'object' || mode === 'taxonomy' || flow || !l.name) return;
-        const on = linkOn(l);
-        if (!on || scale < 0.7) return;
+        if (showCameraControls || !linkOn(l) || scale < 0.7) return;
         const self = s.id === t.id;
         const mx = self ? (s.x ?? 0) : ((s.x ?? 0) + (t.x ?? 0)) / 2;
         const my = self ? (s.y ?? 0) - (mode === 'tbox' ? 48 : 24) : ((s.y ?? 0) + (t.y ?? 0)) / 2;
@@ -350,5 +446,5 @@ export default function SifGraph({ data, mode, width, height, persona = 0, selec
         ctx.fillText(text, mx, my);
       }}
     />
-  );
+  </>);
 }
