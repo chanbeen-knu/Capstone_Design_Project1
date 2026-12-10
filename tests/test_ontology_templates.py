@@ -1,5 +1,5 @@
 """온톨로지 답변 템플릿 검증 (실제 Neo4j 필요, LLM 불필요 — 추가 질문 plan으로 바로 실행).
-기대값은 2026-11-24 Aura(건설업 3,459건)에서 직접 센 값. docs/answer-structure.md 7절.
+고정 기대값은 2026-11-24 Aura(건설업 3,459건)에서 직접 센 값. 업종 전체 패턴의 크기는 연결된 DB에서 확인합니다.
 실행: backend/.venv/Scripts/python -m unittest tests/test_ontology_templates.py
 """
 import sys
@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
+import graph  # noqa: E402
 import ontology_chat as o  # noqa: E402
 
 try:
@@ -55,7 +56,13 @@ class TemplateTests(unittest.TestCase):
 
     def test_patterns(self):
         top = run(intent='patterns')['block']['items'][0]
-        self.assertEqual((top['name'], top['size']), ('비계 · 추락 · 추락방지시설 미설치', 168))
+        self.assertEqual(top['name'], '비계 · 추락 · 추락방지시설 미설치')
+        rows = graph.run(
+            "MATCH (c:AccidentCase)-[:BELONGS_TO]->(:AccidentPattern {name: $name}) "
+            "RETURN count(DISTINCT c) AS members",
+            name=top['name'],
+        )
+        self.assertEqual(top['size'], rows[0]['members'])
 
     def test_checklist(self):
         r = run(intent='checklist', conditions={'object': ['CO:비계']})
@@ -63,7 +70,18 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(len(r['block']['items']), 3)
 
     def test_case_detail(self):
-        self.assertIn('12건 반복', run(intent='case_detail', code='SIF-C-0455')['answer'])
+        code = 'SIF-C-0455'
+        rows = graph.run(
+            "MATCH (:AccidentCase {code: $code})-[:BELONGS_TO]->(p:AccidentPattern)"
+            " MATCH (c:AccidentCase)-[:BELONGS_TO]->(p) "
+            "RETURN p.name AS name, count(DISTINCT c) AS members",
+            code=code,
+        )
+        pattern = rows[0]
+        self.assertIn(
+            f"같은 유형({pattern['name']})이 {pattern['members']:,}건 반복",
+            run(intent='case_detail', code=code)['answer'],
+        )
 
     def test_period_and_height(self):
         self.assertTrue(run(intent='patterns', conditions={'period': ['P:중대재해처벌법 시행 이후']})['block']['items'])
