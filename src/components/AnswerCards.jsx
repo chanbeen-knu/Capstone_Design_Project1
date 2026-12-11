@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useCasePage, useReviewMark } from './AnswerReview';
 import Icon from './Icon';
 import YearTrend from './YearTrend';
 import './answerCards.css';
@@ -54,8 +55,23 @@ function casePresentation(record) {
   return { title, year, date, accident };
 }
 
+function CaseButton({ record, openCase }) {
+  const { title, year } = casePresentation(record);
+  const mark = useReviewMark('case:' + record.code);
+  return <button className="answer-case-button" type="button" aria-haspopup="dialog" {...mark}
+    onClick={event => {
+      if (event.target.closest('.case-review-link')) mark.onClick();
+      else openCase(event, record);
+    }} onKeyDown={undefined}>
+    {year && <span className="answer-case-year">{year}년</span>}
+    {mark.title && <span className="case-review-link">{mark.title.split(' · ')[0]}</span>}
+    <span className="answer-case-title">{title}</span>
+  </button>;
+}
+
 export function CaseCards({ cases, total, query, retrieved }) {
   const [page, setPage] = useState(0);
+  useCasePage(cases, setPage, casePageSize);
   const [pages, setPages] = useState({});
   const [selected, setSelected] = useState(null);
   const dialog = useRef(null);
@@ -116,7 +132,7 @@ export function CaseCards({ cases, total, query, retrieved }) {
 
   return <section className="answer-card answer-cases">
     <header className="answer-case-header">
-      <h3>{retrieved ? '검색된 사례' : '사고 사례'} <span>({retrieved ? '' : '총 '}{countText(totalCount)}건)</span></h3>
+      <h3 {...useReviewMark('total')}>{retrieved ? '검색된 사례' : '사고 사례'} <span>({retrieved ? '' : '총 '}{countText(totalCount)}건)</span></h3>
       {pageCount > 1 && <nav className="answer-case-pages" aria-label="사고 사례 페이지">
         <button className="secondary-button" type="button" aria-label="이전 사례 페이지" disabled={page === 0}
           onClick={() => setPage(page - 1)}><Icon name="chevronLeft" size={16}/></button>
@@ -126,14 +142,8 @@ export function CaseCards({ cases, total, query, retrieved }) {
       </nav>}
     </header>
     <div className="answer-case-window" aria-busy={needsPage}>
-      {items.length > 0 && <div className="answer-case-grid" key={page}>{items.map(record => {
-        const { title, year } = casePresentation(record);
-        return <button className="answer-case-button" type="button" key={record.id || record.code} aria-haspopup="dialog"
-          onClick={event => openCase(event, record)}>
-          {year && <span className="answer-case-year">{year}년</span>}
-          <span className="answer-case-title">{title}</span>
-        </button>;
-      })}</div>}
+      {items.length > 0 && <div className="answer-case-grid" key={page}>{items.map(record =>
+        <CaseButton key={record.id || record.code} record={record} openCase={openCase}/>)}</div>}
       {needsPage && !items.length && <p role="status">사고 사례를 불러오는 중…</p>}
       {result?.error && <div className="answer-case-error">
         <p role="status">사고 사례를 불러오지 못했어요.</p>
@@ -297,6 +307,11 @@ function PieBreakdown({ rows, title, groupedTotal }) {
   </figure>;
 }
 
+function ReviewRow({ index, children }) {
+  const mark = useReviewMark('row:' + index);
+  return <tr {...mark}>{children}</tr>;
+}
+
 function Breakdown({ rows, label, title, showTable, total, groupedTotal }) {
   if (!rows?.length) return null;
   const yearly = label === '연도';
@@ -310,15 +325,16 @@ function Breakdown({ rows, label, title, showTable, total, groupedTotal }) {
       <summary>표 보기 ({rows.length}개 항목)</summary>
       <div className="answer-table-scroll"><table className="rag-statistics" aria-label={title}>
         <thead><tr><th scope="col">{label}</th><th scope="col">사례 수</th>{percent && <th scope="col">비율</th>}</tr></thead>
-        <tbody>{tableRows.map(row => <tr key={row.label}><th scope="row">{row.label}</th>
+        <tbody>{tableRows.map(row => <ReviewRow key={row.label} index={rows.indexOf(row)}><th scope="row">{row.label}</th>
           <td>{validCount(row.count) ? countText(row.count) : '—'}</td>
-          {percent && <td>{Number.isFinite(row.percent) ? row.percent.toFixed(2) + '%' : '—'}</td>}</tr>)}</tbody>
+          {percent && <td>{Number.isFinite(row.percent) ? row.percent.toFixed(2) + '%' : '—'}</td>}</ReviewRow>)}</tbody>
       </table></div>
     </details>
   </div>;
 }
 
 export function StatisticsCard({ statistics, question, scope }) {
+  const totalMark = useReviewMark('total');
   if (!statistics) return null;
   const { total, rows, top_accidents: accidents, grouped_total: groupedTotal } = statistics;
   if (!validCount(total) && !rows?.length && !accidents?.length) return null;
@@ -326,7 +342,7 @@ export function StatisticsCard({ statistics, question, scope }) {
   const showTable = /표(?:로|를|\s*(?:형태|형식|보여|정리|만들))|테이블|\btable\b/i.test(question || '');
   return <section className="answer-card answer-stats">
     <h3>{scope === 'retrieved' ? '검색 결과 내 분포' : scope === 'corpus' ? '건설업 전수 집계' : '사고 통계'}</h3>
-    {validCount(total) && <p className="answer-total">{scope === 'retrieved' ? '검색된 고유 사례' : '조건에 맞는 사례'} <strong>{countText(total)}건</strong></p>}
+    {validCount(total) && <p className="answer-total" {...totalMark}>{scope === 'retrieved' ? '검색된 고유 사례' : '조건에 맞는 사례'} <strong>{countText(total)}건</strong></p>}
     <Breakdown rows={rows} label={label} title={label + '별 사례 수'} showTable={showTable} total={total} groupedTotal={groupedTotal}/>
     {(!rows?.length || label !== '재해종류') && <Breakdown rows={accidents} label="재해종류" title="상위 재해종류" showTable={showTable} total={total}/>}
   </section>;

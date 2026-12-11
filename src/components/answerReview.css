@@ -1,0 +1,26 @@
+.rag-chat-header { flex-wrap: wrap; }
+.review-toggle { display: inline-flex; align-items: center; gap: .5rem; font-size: .9rem; cursor: pointer; }
+.review-toggle input { appearance: none; width: 2.35rem; height: 1.35rem; padding: .18rem; border-radius: 1rem; background: #818996; cursor: pointer; }
+.review-toggle input:checked { background: #187553; }
+.review-toggle input::after { display: block; content: ''; width: 1rem; height: 1rem; border-radius: 50%; background: white; }
+.review-toggle input:checked::after { transform: translateX(1rem); }
+.review-panel, .review-status { font-size: .9rem; line-height: 1.6; }
+.review-counts { display: flex; flex-wrap: wrap; gap: .45rem; }
+.review-counts span { padding: .1rem .38rem; border-radius: .3rem; }
+[data-review] { --review: #77818e; background: color-mix(in srgb, var(--review) 17%, var(--surface)); color: var(--ink); }
+[data-review=incorrect] { --review: #dc3737; }
+[data-review=unsupported] { --review: #ea7916; }
+[data-review=incomplete] { --review: #e8b400; }
+[data-review=expression] { --review: #9950d6; }
+[data-review=verified] { --review: #139467; }
+.review-mark { font: inherit; display: inline; padding: 0 .1em; border: none; border-bottom: 2px solid var(--review); cursor: pointer; }
+.review-prose { white-space: pre-line; }
+.review-finding { border-top: 1px solid var(--line); margin-top: .7rem; padding-top: .7rem; }
+.review-finding:focus, [data-review]:focus { outline: 2px solid var(--ink); outline-offset: 2px; }
+.review-return { border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
+.answer-card [data-review]:is(tr, li, .answer-case-button, h3, .answer-total) { box-shadow: inset 4px 0 var(--review); cursor: pointer; padding-left: .6rem; }
+.case-review-link { font-size: .78rem; font-weight: 650; text-decoration: underline; }
+.review-finding small { display: block; }
+.review-finding p { margin: .25rem 0; }
+.review-finding details > div { padding-block: .6rem; }
+.review-finding details > div + div { border-top: 1px solid var(--line); }

@@ -76,13 +76,14 @@ def case_key(sector: str, summary: str, co: str, hf: str) -> str:
     return f'SIF-{sector}-' + hashlib.sha1(raw.encode('utf-8')).hexdigest()[:10]
 
 
-def read_workbook(path: str | Path, columns_cfg: dict, archive: str | None = None) -> tuple[list[dict], list[str]]:
+def read_workbook(path: str | Path, columns_cfg: dict, archive: str | None = None, *,
+                  sheets_to_read: list[str] | None = None) -> tuple[list[dict], list[str]]:
     """파일 하나를 읽어 사례 행 목록과 경고 목록을 돌려줍니다."""
     path = Path(path)
     amap = _alias_map(columns_cfg)
     archive = archive or path.stem
     rows, warnings = [], []
-    sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=object)
+    sheets = pd.read_excel(path, sheet_name=sheets_to_read, header=None, dtype=object)
     for sheet, df in sheets.items():
         if df.empty:
             continue

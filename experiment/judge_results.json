@@ -1,0 +1,85 @@
+{
+  "rows": [
+    {
+      "id": "correct",
+      "expected": [],
+      "detected": []
+    },
+    {
+      "id": "wrong",
+      "expected": [
+        "incorrect"
+      ],
+      "detected": [
+        "incorrect"
+      ]
+    },
+    {
+      "id": "total",
+      "expected": [],
+      "detected": []
+    },
+    {
+      "id": "missing",
+      "expected": [
+        "incomplete"
+      ],
+      "detected": [
+        "incomplete"
+      ]
+    },
+    {
+      "id": "invented",
+      "expected": [
+        "unsupported"
+      ],
+      "detected": [
+        "unsupported"
+      ]
+    },
+    {
+      "id": "awkward",
+      "expected": [
+        "expression"
+      ],
+      "detected": [
+        "expression"
+      ]
+    },
+    {
+      "id": "mismatch",
+      "expected": [
+        "incorrect"
+      ],
+      "detected": [
+        "incomplete",
+        "incorrect"
+      ]
+    },
+    {
+      "id": "unknown",
+      "expected": [
+        "incorrect"
+      ],
+      "detected": [
+        "incomplete",
+        "incorrect"
+      ]
+    },
+    {
+      "id": "pattern",
+      "expected": [
+        "unverifiable"
+      ],
+      "detected": [
+        "unverifiable"
+      ]
+    }
+  ],
+  "precision": 0.7777777777777778,
+  "recall": 1.0,
+  "false_positive_rate": 0,
+  "human_agreement": null,
+  "human_count": 0,
+  "mean_request_ms": 6653.4
+}

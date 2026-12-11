@@ -1,5 +1,6 @@
 import os
 import logging
+from contextlib import asynccontextmanager
 from typing import Literal
 from datetime import datetime, timezone
 
@@ -20,6 +21,8 @@ from ontology_api import router as ontology_router
 
 load_dotenv()
 
+import judge
+
 API_KEY = os.getenv("GENERATION_API_KEY") or os.getenv("UPSTAGE_API_KEY")
 MODEL_NAME = os.getenv("GENERATION_API_MODEL") or os.getenv("UPSTAGE_MODEL", "solar-pro4")
 
@@ -27,7 +30,17 @@ MODEL_NAME = os.getenv("GENERATION_API_MODEL") or os.getenv("UPSTAGE_MODEL", "so
 client = OpenAI(api_key=API_KEY, base_url=vector_index.BASE_URL, timeout=45, max_retries=1) if API_KEY else None
 last_chat_success = None
 
-app = FastAPI(title="SafeGori API (chat + ontology)")
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        judge.data.database()
+    except Exception:
+        logging.exception('Judge database unavailable')
+    yield
+
+
+app = FastAPI(title="SafeGori API (chat + ontology)", lifespan=lifespan)
+app.include_router(judge.router)
 app.include_router(ontology_router)
 
 

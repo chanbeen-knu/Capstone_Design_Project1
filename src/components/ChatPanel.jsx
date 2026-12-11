@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import AnswerReview, { ReviewContext, ReviewText, TurnReview } from './AnswerReview';
 import Icon from './Icon';
 import { AnswerText, CaseCards, StatisticsCard } from './AnswerCards';
 import QueryGraph from './QueryGraph';
@@ -41,7 +42,8 @@ function Block({ message, question }) {
   const measures = block.kind === 'measures';
   return <section className="answer-card answer-measures">
     <h3>{message.intent === 'checklist' ? '작업 전 체크리스트' : measures ? '사고 예방 대책' : '반복된 사고 유형'}</h3>
-    <ol className="rag-measures">{block.items.map(item => <li key={item.id}>{measures ? item.text : item.name}
+    <ol className="rag-measures">{block.items.map((item, index) => <li key={item.id}>
+      <ReviewText target={'item:' + index} text={measures ? item.text : item.name}>{measures ? item.text : item.name}</ReviewText>
       {item.case_codes?.length > 0 && <small className="answer-references">근거 {item.case_codes.join(', ')}</small>}
     </li>)}</ol>
   </section>;
@@ -76,15 +78,16 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
     {compare && <div className="message-label">{labels[message.agent]}</div>}
     <section className="answer-narrative">
       {message.failed && <h3>답변 요청 실패</h3>}
-      {message.explanation
+      <ReviewText text={content}>{message.explanation
         ? <p>{content.split(/([\d,]+(?:\.\d+)?(?:건|%)|추락|부딪힘|깔림|끼임|낙하|붕괴)/g)
           .map((part, index) => index % 2 ? <strong key={index}>{part}</strong> : part)}</p>
-        : <AnswerText text={content}/>}
+        : <AnswerText text={content}/>}</ReviewText>
       {note && <small className="answer-references">{note}</small>}
     </section>
     {message.block && <Block message={message} question={question}/>}
     {!references.length && message.evidence?.codes?.length > 0 && !['cases', 'measures'].includes(message.block?.kind) &&
       <small className="answer-references">근거 사례 {message.evidence.codes.join(', ')}</small>}
+    <AnswerReview/>
     {onFollowUp && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
       <button type="button" key={item.label} onClick={() => onFollowUp(item)}>{item.label}</button>)}</div>}
     {!message.block && <>
@@ -132,6 +135,7 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
   const request = useRef(null);
   const messageList = useRef(null);
   const scrollOnTurn = useRef(false);
+  const [reviewEnabled, setReviewEnabled] = useState(false);
   const [mode, setMode] = useState('ontology');
   const [input, setInput] = useState('');
   const [pending, setPending] = useState([]);
@@ -223,6 +227,9 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
           {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectBox>
       </label>}
+      {!legacy && <label className="review-toggle">AI 답변 검증
+        <input type="checkbox" role="switch" checked={reviewEnabled} onChange={e => setReviewEnabled(e.target.checked)}/>
+      </label>}
       {first && <button type="button" className="secondary-button" onClick={onNewConversation}>새 대화</button>}
     </div>
     {storageError && <p className="chat-storage-error" role="status">{storageError}</p>}
@@ -238,18 +245,22 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
       </>}
       {legacy ? messages.map((message, index) => message.role === 'assistant'
         ? <Answer key={message.id} message={message} question={messages.slice(0, index).findLast(item => item.role === 'user')?.content}/>
-        : <article key={message.id} className="message user"><p>{message.content}</p></article>) : turns.map(turn => {
+        : <article key={message.id} className="message user"><p>{message.content}</p></article>) : turns.map((turn, turnIndex) => {
         const agents = turn.mode === 'compare' ? ['ontology', 'vector'] : [turn.mode];
         return <div className="rag-turn" key={turn.id}>
           <article className="message user"><p>{turn.content}</p></article>
-          <div className={`rag-answers ${agents.length === 2 ? 'rag-compare' : ''}`}>
+          <TurnReview enabled={reviewEnabled} automatic={turn === turns.at(-1)}
+            waiting={pending.some(item => item.turnId === turn.id)} question={turn.content}
+            previous={turns.slice(0, turnIndex)}
+            replies={messages.filter(item => item.turnId === turn.id && item.role === 'assistant' && !item.failed)}>
+            {reviewFor => <div className={`rag-answers ${agents.length === 2 ? 'rag-compare' : ''}`}>
             {agents.map(agent => {
               const reply = messages.find(message => message.turnId === turn.id && message.agent === agent);
               const loading = pending.some(item => item.turnId === turn.id && item.agent === agent);
               const previousTurns = new Set(turns.slice(0, turns.indexOf(turn)).map(item => item.id));
               const previous = messages.filter(item => previousTurns.has(item.turnId || item.id));
               if (loading) return <article className="message assistant" key={agent}><div className="message-label">{labels[agent]}</div><p>근거를 검색하고 있습니다…</p></article>;
-              if (reply) return <Answer key={agent} message={reply} question={turn.content} compare={agents.length === 2} onFollowUp={item => {
+              if (reply) return <ReviewContext.Provider key={agent} value={reviewFor(reply)}><Answer message={reply} question={turn.content} compare={agents.length === 2} onFollowUp={item => {
                 const plans = { [agent]: item.plan };
                 const other = agent === 'vector' ? 'ontology' : 'vector';
                 const peer = messages.find(entry => entry.turnId === turn.id && entry.agent === other);
@@ -263,10 +274,11 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
                   if (snapshot) plans.vector = { ...snapshot.plan, intent: 'cases' };
                 }
                 sendMessage(item.label, plans);
-              }} onRetry={() => runTurn(turn, [agent], previous)}/>;
+              }} onRetry={() => runTurn(turn, [agent], previous)}/></ReviewContext.Provider>;
               return <article className="message assistant" key={agent}><div className="message-label">{labels[agent]}</div><button type="button" className="secondary-button" disabled={busy} onClick={() => runTurn(turn, [agent], previous)}>답변 요청</button></article>;
             })}
-          </div>
+          </div>}
+          </TurnReview>
         </div>;
       })}
     </div>
