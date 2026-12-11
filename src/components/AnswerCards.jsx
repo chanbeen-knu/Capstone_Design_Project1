@@ -54,7 +54,7 @@ function casePresentation(record) {
   return { title, year, date, accident };
 }
 
-export function CaseCards({ cases, total, query }) {
+export function CaseCards({ cases, total, query, retrieved }) {
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState({});
   const [selected, setSelected] = useState(null);
@@ -116,7 +116,7 @@ export function CaseCards({ cases, total, query }) {
 
   return <section className="answer-card answer-cases">
     <header className="answer-case-header">
-      <h3>사고 사례 <span>(총 {countText(totalCount)}건)</span></h3>
+      <h3>{retrieved ? '검색된 사례' : '사고 사례'} <span>({retrieved ? '' : '총 '}{countText(totalCount)}건)</span></h3>
       {pageCount > 1 && <nav className="answer-case-pages" aria-label="사고 사례 페이지">
         <button className="secondary-button" type="button" aria-label="이전 사례 페이지" disabled={page === 0}
           onClick={() => setPage(page - 1)}><Icon name="chevronLeft" size={16}/></button>
@@ -318,15 +318,15 @@ function Breakdown({ rows, label, title, showTable, total, groupedTotal }) {
   </div>;
 }
 
-export function StatisticsCard({ statistics, question }) {
+export function StatisticsCard({ statistics, question, scope }) {
   if (!statistics) return null;
   const { total, rows, top_accidents: accidents, grouped_total: groupedTotal } = statistics;
   if (!validCount(total) && !rows?.length && !accidents?.length) return null;
   const label = statistics.group_label || ({ patterns: '사고 패턴', work_distribution: '작업' }[statistics.kind] || '재해종류');
   const showTable = /표(?:로|를|\s*(?:형태|형식|보여|정리|만들))|테이블|\btable\b/i.test(question || '');
   return <section className="answer-card answer-stats">
-    <h3>사고 통계</h3>
-    {validCount(total) && <p className="answer-total">조건에 맞는 사례 <strong>{countText(total)}건</strong></p>}
+    <h3>{scope === 'retrieved' ? '검색 결과 내 분포' : scope === 'corpus' ? '건설업 전수 집계' : '사고 통계'}</h3>
+    {validCount(total) && <p className="answer-total">{scope === 'retrieved' ? '검색된 고유 사례' : '조건에 맞는 사례'} <strong>{countText(total)}건</strong></p>}
     <Breakdown rows={rows} label={label} title={label + '별 사례 수'} showTable={showTable} total={total} groupedTotal={groupedTotal}/>
     {(!rows?.length || label !== '재해종류') && <Breakdown rows={accidents} label="재해종류" title="상위 재해종류" showTable={showTable} total={total}/>}
   </section>;

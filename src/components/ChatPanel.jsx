@@ -7,8 +7,8 @@ import { useSettings } from '../settings';
 
 const labels = { ontology: '온톨로지 RAG', vector: '벡터 RAG', compare: '나란히 비교' };
 const suggestions = [
-  ['advice', '단위작업이 철근 가공 및 운반인 사고 사례를 참고해서 작업 전 주의사항을 알려줘.'],
-  ['briefing', '오늘 이동식 크레인을 사용해. 관련 사고 사례를 바탕으로 1분 안전 브리핑을 만들어줘.'],
+  ['measures', '단위작업이 철근 가공 및 운반인 사고 사례를 참고해서 작업 전 주의사항을 알려줘.'],
+  ['checklist', '오늘 이동식 크레인을 사용해. 작업 전 주의사항을 알려줘.'],
   ['cases', '기인물이 백호기이고 재해종류가 부딪힘인 사고 사례를 찾아줘.'],
   ['count', 'SIF 건설업 자료에서 기인물이 백호기인 사고는 몇 건이야?'],
   ['distribution', '백호기가 기인물인 사고의 재해종류별 분포를 표로 보여줘.'],
@@ -17,10 +17,10 @@ const suggestions = [
   ['count', '기인물이 타워크레인이고 재해종류가 질식인 건설업 사고는 몇 건이야?'],
   ['cases', '철근 반입 작업의 사고사례를 보여줘.'],
   ['distribution', '철근콘크리트 공사에 속한 전체 사고를 작업별 건수와 비율로 집계해줘.'],
-  ['advice', '굴착기를 이용한 철근 반입 작업의 예방대책을 종합해줘.'],
+  ['measures', '굴착기를 이용한 철근 반입 작업의 예방대책을 종합해줘.'],
 ];
 
-const ontologyIntents = { cases: '사례 조회', distribution: '조건 집계', advice: '대책 종합' };
+
 
 function MeasureList({ measures }) {
   return <ul className="rag-measures">
@@ -30,18 +30,20 @@ function MeasureList({ measures }) {
 
 function Block({ message, question }) {
   const { block } = message;
-  if (block.kind === 'table') return <StatisticsCard question={question}
+  if (block.kind === 'table') return <StatisticsCard question={question} scope={message.aggregation_scope}
     statistics={{ total: block.total, rows: block.rows, group_label: block.heading, grouped_total: block.grouped_total }}/>;
   if (block.kind === 'cases') {
     // 이전에 저장한 조회는 후속 버튼에 동일한 검색 조건이 있습니다.
     const savedPlan = message.intent === 'cases' && message.follow_ups?.find(({ plan }) =>
       plan?.conditions && ['cases', 'patterns', 'measures'].includes(plan.intent))?.plan;
-    return <CaseCards cases={block.items} total={block.total} query={block.case_query || savedPlan || undefined}/>;
+    return <CaseCards retrieved={message.agent === 'vector'} cases={block.items} total={block.total} query={block.case_query || savedPlan || undefined}/>;
   }
   const measures = block.kind === 'measures';
   return <section className="answer-card answer-measures">
-    <h3>{measures ? '사고 예방 대책' : '반복된 사고 유형'}</h3>
-    <ol className="rag-measures">{block.items.map(item => <li key={item.id}>{measures ? item.text : item.name}</li>)}</ol>
+    <h3>{message.intent === 'checklist' ? '작업 전 체크리스트' : measures ? '사고 예방 대책' : '반복된 사고 유형'}</h3>
+    <ol className="rag-measures">{block.items.map(item => <li key={item.id}>{measures ? item.text : item.name}
+      {item.case_codes?.length > 0 && <small className="answer-references">근거 {item.case_codes.join(', ')}</small>}
+    </li>)}</ol>
   </section>;
 }
 
@@ -56,10 +58,14 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
   const [copyStatus, setCopyStatus] = useState('');
   const [graphOpen, setGraphOpen] = useState(false);
   const measuresForAnswer = message.measures || [];
-  const content = visibleAnswer(message);
+  const content = message.explanation || visibleAnswer(message);
+  const references = [...new Set([...(message.comparison_codes || []), ...(message.explanation_sources || []).flatMap(line => line.codes)])];
+  const note = [message.retrieval_note, references.join(', ')].filter(Boolean).join(' · ');
   async function copy() {
     try {
-      await navigator.clipboard.writeText([content, message.follow_up].filter(Boolean).join('\n\n'));
+      const measures = message.block?.kind === 'measures'
+        ? message.block.items.map(item => item.text).join('\n') : '';
+      await navigator.clipboard.writeText([content, note, measures, message.follow_up].filter(Boolean).join('\n\n'));
       setCopyStatus('복사됨');
     } catch {
       setCopyStatus('복사 실패');
@@ -68,12 +74,18 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
   }
   return <article className="message assistant">
     {compare && <div className="message-label">{labels[message.agent]}</div>}
-    <section className="answer-card answer-main">
-      <h3>{message.failed ? '답변 요청 실패' : '답변 요약'}</h3>
-      <AnswerText text={content}/>
+    <section className="answer-narrative">
+      {message.failed && <h3>답변 요청 실패</h3>}
+      {message.explanation
+        ? <p>{content.split(/([\d,]+(?:\.\d+)?(?:건|%)|추락|부딪힘|깔림|끼임|낙하|붕괴)/g)
+          .map((part, index) => index % 2 ? <strong key={index}>{part}</strong> : part)}</p>
+        : <AnswerText text={content}/>}
+      {note && <small className="answer-references">{note}</small>}
     </section>
     {message.block && <Block message={message} question={question}/>}
-    {onFollowUp && message.block?.kind !== 'cases' && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
+    {!references.length && message.evidence?.codes?.length > 0 && !['cases', 'measures'].includes(message.block?.kind) &&
+      <small className="answer-references">근거 사례 {message.evidence.codes.join(', ')}</small>}
+    {onFollowUp && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
       <button type="button" key={item.label} onClick={() => onFollowUp(item)}>{item.label}</button>)}</div>}
     {!message.block && <>
     <StatisticsCard statistics={message.statistics} question={question}/>
@@ -131,7 +143,11 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!scrollOnTurn.current || !messageList.current) return;
-    messageList.current.scrollTop = messageList.current.scrollHeight;
+    const latest = messageList.current.querySelector('.rag-turn:last-child');
+    if (latest) {
+      const panel = messageList.current;
+      panel.scrollTop += latest.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    }
     if (!busy) scrollOnTurn.current = false;
   }, [messages, busy]);
 
@@ -140,7 +156,7 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
     try {
       const response = await fetch('/api/chat', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: turn.content, agent, history, ...(turn.plan && agent === 'ontology' && { plan: turn.plan }) }),
+        body: JSON.stringify({ message: turn.content, agent, history, ...(turn.plans?.[agent] && { plan: turn.plans[agent] }), ...(turn.plan && agent === 'ontology' && { plan: turn.plan }) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '질문을 처리할 수 없습니다.');
@@ -184,10 +200,10 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
   }
 
   // plan: 추가 질문 버튼이 보내는 조건 — 백엔드가 LLM 없이 바로 실행
-  function sendMessage(text = input, plan) {
+  function sendMessage(text = input, plans) {
     const content = text.trim();
     if (!content || request.current || legacy) return;
-    const turn = { id: crypto.randomUUID(), role: 'user', content, mode: activeMode, createdAt: Date.now(), ...(plan && { plan }) };
+    const turn = { id: crypto.randomUUID(), role: 'user', content, mode: activeMode, createdAt: Date.now(), ...(plans && { plans }) };
     setMessages(previous => [...previous, turn]);
     setInput('');
     runTurn(turn, activeMode === 'compare' ? ['ontology', 'vector'] : [activeMode], messages);
@@ -214,7 +230,7 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
       {!messages.length && <>
         <div className="chat-intro"><h1>안전대책 물어보기</h1><p>SIF 건설업 사고 사례에서 근거를 찾아 답합니다.</p></div>
         <div className="suggestions" aria-label="분류별 예시 질문">
-          {suggestions.filter(([intent]) => activeMode !== 'ontology' || intent in ontologyIntents || intent === 'count')
+          {suggestions
             .map(([, question]) => <button type="button" key={question} onClick={() => sendMessage(question)}>
               {question}
             </button>)}
@@ -233,7 +249,21 @@ export default function ChatPanel({ messages, setMessages, storageError, onNewCo
               const previousTurns = new Set(turns.slice(0, turns.indexOf(turn)).map(item => item.id));
               const previous = messages.filter(item => previousTurns.has(item.turnId || item.id));
               if (loading) return <article className="message assistant" key={agent}><div className="message-label">{labels[agent]}</div><p>근거를 검색하고 있습니다…</p></article>;
-              if (reply) return <Answer key={agent} message={reply} question={turn.content} compare={agents.length === 2} onFollowUp={item => sendMessage(item.label, item.plan)} onRetry={() => runTurn(turn, [agent], previous)}/>;
+              if (reply) return <Answer key={agent} message={reply} question={turn.content} compare={agents.length === 2} onFollowUp={item => {
+                const plans = { [agent]: item.plan };
+                const other = agent === 'vector' ? 'ontology' : 'vector';
+                const peer = messages.find(entry => entry.turnId === turn.id && entry.agent === other);
+                if (agent === 'vector' && peer?.conditions && Object.keys(peer.conditions).length) {
+                  plans.ontology = {
+                    intent: item.plan.intent, conditions: peer.conditions, summary_terms: peer.summary_terms,
+                    group_by: item.plan.intent === 'distribution' ? 'accident' : undefined,
+                  };
+                } else if (agent === 'ontology' && ['실제 사고 사례', '검색된 사례 보기'].includes(item.label)) {
+                  const snapshot = peer?.follow_ups?.find(entry => entry.plan?.case_ids);
+                  if (snapshot) plans.vector = { ...snapshot.plan, intent: 'cases' };
+                }
+                sendMessage(item.label, plans);
+              }} onRetry={() => runTurn(turn, [agent], previous)}/>;
               return <article className="message assistant" key={agent}><div className="message-label">{labels[agent]}</div><button type="button" className="secondary-button" disabled={busy} onClick={() => runTurn(turn, [agent], previous)}>답변 요청</button></article>;
             })}
           </div>

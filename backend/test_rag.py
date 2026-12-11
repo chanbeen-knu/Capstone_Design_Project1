@@ -44,28 +44,44 @@ class StructuredOutputTests(unittest.TestCase):
 
 
 class VectorAggregateTests(unittest.TestCase):
-    def test_aggregate_requests_return_examples_without_generated_totals(self):
-        evidence = [dict(id=f'case-{i}', code=f'SIF-{i}', summary=f'원문 사고 경위 {i}')
-                    for i in range(10)]
-        for intent in ('count', 'distribution', 'patterns'):
-            with self.subTest(intent=intent), patch('rag.structured', return_value=rag.SearchPlan(
-                    intent=intent, query='철근콘크리트 공사 전체 사고')) as generate, patch(
-                    'vector_index.retrieve', return_value=evidence):
-                result = rag.answer(Mock(), 'test', 'vector', '작업별 건수와 비율', [])
-                self.assertEqual(result['status'], 'limited')
-                self.assertIsNone(result['statistics'])
-                self.assertEqual(result['sources'], evidence[:3])
-                self.assertIn('온톨로지 RAG', result['answer'])
-                self.assertIn('원문 사고 경위 0 [1]', result['answer'])
-                generate.assert_called_once()
+    def setUp(self):
+        self.docs = [dict(id=str(i), code=f'SIF-C-{i:04d}', accident=value, summary='건설업 사례')
+                     for i, value in enumerate(['추락', '추락', ''], 1)]
 
-    def test_empty_aggregate_search_still_explains_limitation(self):
-        with patch('rag.structured', return_value=rag.SearchPlan(intent='count', query='사고')), patch(
-                'vector_index.retrieve', return_value=[]):
-            result = rag.answer(Mock(), 'test', 'vector', '전체 사고 건수', [])
-        self.assertEqual(result['status'], 'limited')
+    def ask(self, parsed, docs):
+        with patch('rag.classify', return_value=parsed), patch('vector_index.retrieve', return_value=docs):
+            return rag.answer(None, None, 'vector', '건설업 사고', [])
+
+    def test_count_and_pattern_questions_show_ranked_examples(self):
+        for parsed in [rag.Plan(intent='distribution', count_only=True), rag.Plan(intent='patterns')]:
+            result = self.ask(parsed, self.docs)
+            self.assertEqual(result['aggregation_scope'], 'none')
+            self.assertEqual(result['block']['items'], self.docs)
+            self.assertEqual(result['status'], 'limited')
+            self.assertNotIn('3건', result['answer'])
+
+    def test_distribution_uses_distinct_ids_and_includes_missing(self):
+        result = self.ask(rag.Plan(intent='distribution'), self.docs + self.docs[:1])
+        self.assertEqual(result['aggregation_scope'], 'retrieved')
+        self.assertEqual(result['block']['total'], 3)
+        self.assertEqual(result['block']['rows'], [
+            dict(label='추락', count=2, percent=66.67), dict(label='미기재', count=1, percent=33.33)])
+
+    def test_follow_up_reuses_order_without_embedding(self):
+        result = self.ask(rag.Plan(intent='patterns'), self.docs)
+        step = result['follow_ups'][0]
+        with patch('vector_index.load_index', return_value=(self.docs[::-1], None)), patch(
+                'vector_index.retrieve') as retrieve:
+            answer = rag.answer(None, None, 'vector', step['label'], [], step['plan'])
+            retrieve.assert_not_called()
+        self.assertEqual(answer['sources'], self.docs)
+        self.assertEqual(answer['block']['total'], 3)
+
+    def test_empty_results(self):
+        result = self.ask(rag.Plan(intent='distribution'), [])
+        self.assertIsNone(result['block'])
+        self.assertEqual(result['aggregation_scope'], 'none')
         self.assertEqual(result['sources'], [])
-        self.assertIn('집계할 수 없습니다', result['answer'])
 
 
 if __name__ == '__main__':

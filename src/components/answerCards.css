@@ -211,3 +211,21 @@
   .rag-turn .rag-answers { width: 100%; }
   .answer-card { padding: .75rem; }
 }
+
+.answer-references {
+  display: block;
+  margin-block: 0.35rem;
+  font-size: 0.82rem;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
+.answer-narrative {
+  color: var(--ink);
+  line-height: 1.75;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.answer-narrative p { margin: .4rem 0; }
+.answer-narrative .answer-references { color: var(--muted); opacity: 1; line-height: 1.5; }

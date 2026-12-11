@@ -13,9 +13,9 @@ from openai import OpenAI
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKBOOK = ROOT / 'ontology/SIF_20260401.xlsx'
-INDEX = ROOT / 'local-db/sif-construction.npz'
 BASE_URL = 'https://api.upstage.ai/v1'
 load_dotenv(Path(__file__).with_name('.env'))
+INDEX = Path(os.getenv('SIF_VECTOR_INDEX') or ROOT / 'local-db/sif-construction.npz').expanduser()
 
 
 def models():

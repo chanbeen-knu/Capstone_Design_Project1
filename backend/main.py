@@ -10,6 +10,7 @@ from openai import OpenAI, OpenAIError
 from pydantic import BaseModel, Field
 
 import graph
+import explanation
 import rag
 import ontology_chat
 import vector_index
@@ -56,7 +57,7 @@ class ChatRequest(BaseModel):
     message: str = Field(max_length=2000)
     history: list[ChatMessage] = Field(default_factory=list, max_length=20)
     agent: rag.Agent = 'ontology'
-    plan: dict | None = None  # 추가 질문 버튼: 직전 답변의 조건을 그대로 실행 (ontology_chat.FollowUp에서 검증)
+    plan: dict | None = None  # 각 검색 방식의 후속 질문 모델에서 검증
 
 
 @app.post("/api/chat")
@@ -73,7 +74,7 @@ def chat(request: ChatRequest):
             result = ontology_chat.answer(client, MODEL_NAME, question, history, plan=request.plan)
         else:
             vector_index.load_index()
-            result = rag.answer(client, MODEL_NAME, request.agent, question, history)
+            result = rag.answer(client, MODEL_NAME, request.agent, question, history, plan=request.plan)
     except vector_index.IndexUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (ServiceUnavailable, Neo4jError) as exc:
@@ -81,6 +82,7 @@ def chat(request: ChatRequest):
     except (OpenAIError, rag.InvalidModelOutput, ValueError) as exc:
         logging.getLogger(__name__).exception('Chat failed: agent=%s error=%s', request.agent, type(exc).__name__)
         raise HTTPException(status_code=502, detail="검색 또는 답변 생성에 실패했습니다. 다시 시도해 주세요.") from exc
+    explanation.enrich(client, MODEL_NAME, question, result)
     last_chat_success = datetime.now(timezone.utc).isoformat()
     return result
 
