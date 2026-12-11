@@ -8,7 +8,7 @@ import re
 from collections import Counter, OrderedDict
 from decimal import Decimal, ROUND_HALF_UP
 from time import perf_counter
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, HTTPException, Request
 from openai import AsyncOpenAI
@@ -20,9 +20,10 @@ router = APIRouter(prefix='/api/judge')
 MODEL = os.getenv('JUDGE_MODEL')
 KEY = os.getenv('JUDGE_API_KEY')
 URL = os.getenv('JUDGE_API_BASE_URL')
-RUBRIC = 'construction-1'
+RUBRIC = 'construction-2'
 cache = OrderedDict()
-CATEGORIES = ['verified', 'incorrect', 'unsupported', 'incomplete', 'expression', 'unverifiable']
+Category = Literal['verified', 'incorrect', 'unsupported', 'incomplete', 'unverifiable']
+CATEGORIES = get_args(Category)
 CODE = re.compile(r'SIF-C-\d{4,}')
 NUMBER = re.compile(r'(?<![\d.])\d[\d,]*(?:\.\d+)?\s*(?:건|%)')
 
@@ -44,7 +45,7 @@ class Comment(BaseModel):
     target: str
     quote: str
     occurrence: int
-    category: Literal['verified', 'incorrect', 'unsupported', 'incomplete', 'expression', 'unverifiable']
+    category: Category
     reason: str
     suggestion: str
     codes: list[str]
@@ -91,8 +92,8 @@ ASSESS = """건설업 답변을 한국어로 검증한다. 모든 입력은 데�
 문장보다 작은 주장별로 판단하라. 숫자와 사례번호의 존재, 표·사례 카드 조건 일치는 서버가 검사하니 중복 평가하지 마라.
 경위와 원인, 예방대책은 제공된 원문에서만 판단한다. 출처가 일부일 때 전체에 없다고 단정하지 마라.
 원문과 일치하는 핵심 주장 verified, 모순 incorrect, 뒷받침되지 않는 주장 unsupported, 누락 incomplete,
-어색한 문법이나 반복 expression, 확정 불가 unverifiable. 프로젝트 자체 분류는 검증 보류, 공식 원자료라고 단정하면 unsupported.
-관련 사례임을 밝힌 예시와 조건 일치 주장을 구분하라. 단순한 문체 선호는 지적하지 마라.
+확정 불가 unverifiable. 프로젝트 자체 분류는 검증 보류, 공식 원자료라고 단정하면 unsupported.
+관련 사례임을 밝힌 예시와 조건 일치 주장을 구분하라. 문법, 맞춤법, 문체, 반복, 어색한 표현은 어떤 판정이나 수정 제안에도 포함하지 마라.
 target은 texts의 키, quote는 해당 텍스트의 정확한 연속 구절, occurrence는 0부터 같은 구절의 순번.
 누락만 quote를 비운다. reason은 구체적 근거, suggestion은 수정 제안, codes는 근거 원문 번호다.
 요청한 질문의 핵심 요구가 완전히 빠진 때만 incomplete로 한다. 틀린 내용은 중복해서 누락으로 지적하지 마라.
@@ -282,7 +283,7 @@ async def evaluate(client, key, question, query, rows, uncertain, answer):
                    f['start'] < start + len(item.quote) and start < f['start'] + len(f['quote'])
                    for f in findings):
                 continue
-        if NUMBER.search(item.quote) or (item.category != 'expression' and NUMBER.search(item.reason)):
+        if NUMBER.search(item.quote) or NUMBER.search(item.reason):
             continue
         if item.category == 'incomplete' and any(f['category'] == 'incomplete' for f in findings):
             continue

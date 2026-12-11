@@ -3,7 +3,7 @@ import './answerReview.css';
 
 const categories = {
   incorrect: '✕ 사실 오류', unsupported: '! 근거 부족', incomplete: '△ 답변 불충분',
-  expression: '✎ 표현 개선', unverifiable: '? 검증 불가', verified: '✓ 검증 완료',
+  unverifiable: '? 검증 불가', verified: '✓ 검증 완료',
 };
 
 export const ReviewContext = createContext(null);
@@ -49,7 +49,12 @@ export function TurnReview({ enabled, automatic, waiting, question, previous, re
         });
         if (!response.ok) throw new Error();
         const { results } = await response.json();
-        if (!controller.signal.aborted) setState({ ids, results, attempt });
+        if (!controller.signal.aborted) {
+          const reviews = results.map(result => result.findings ? {
+            ...result, findings: result.findings.filter(f => Object.hasOwn(categories, f.category)),
+          } : result);
+          setState({ ids, results: reviews, attempt });
+        }
       } catch {
         if (!controller.signal.aborted) setState({ ids, results: [], attempt });
       }

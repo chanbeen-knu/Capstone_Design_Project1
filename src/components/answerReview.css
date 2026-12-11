@@ -11,7 +11,6 @@
 [data-review=incorrect] { --review: #dc3737; }
 [data-review=unsupported] { --review: #ea7916; }
 [data-review=incomplete] { --review: #e8b400; }
-[data-review=expression] { --review: #9950d6; }
 [data-review=verified] { --review: #139467; }
 .review-mark { font: inherit; display: inline; padding: 0 .1em; border: none; border-bottom: 2px solid var(--review); cursor: pointer; }
 .review-prose { white-space: pre-line; }

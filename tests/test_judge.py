@@ -69,6 +69,8 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await judge.run_review(submission), first[::-1])
             self.assertEqual(call.await_count, 3)
             self.assertEqual(first[1]['summary']['incorrect'], 1)
+            self.assertNotIn('expression', first[1]['summary'])
+            self.assertNotIn('expression', judge.Comment.model_json_schema()['properties']['category']['enum'])
 
     async def test_outage(self):
         judge.cache.clear()
