@@ -262,7 +262,9 @@ async def evaluate(client, key, question, query, rows, uncertain, answer):
     findings, originals = verify(answer, query, rows, uncertain)
     texts = {'explanation': answer.explanation}
     texts.update({f'item:{i}': value for i, value in enumerate(answer.items)})
-    evidence = list(originals.values())[:14] or (rows[:3] if not uncertain else [])
+    # Keep the first cited source of each checklist action ahead of other retrieved cases.
+    ordered = dict.fromkeys([*answer.codes, *originals]) if answer.items else originals
+    evidence = [originals[code] for code in ordered if code in originals][:14] or (rows[:3] if not uncertain else [])
     originals.update({row['code']: row for row in evidence})
     payload = dict(question=question, requested=query.requested, texts=texts, evidence=evidence,
                    table=[r.model_dump() for r in answer.rows], heading=answer.heading,

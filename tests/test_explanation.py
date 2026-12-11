@@ -56,6 +56,13 @@ class ExplanationTests(unittest.TestCase):
         for word in ['추락', '기타', '여러 항목']:
             self.assertIn(word, text)
 
+    def test_only_checklist_preview_is_narrated(self):
+        block = dict(kind='measures', items=self.actions['items'] * 5)
+        for kind, size in [('checklist', 3), ('measures', 10)]:
+            result = response(kind, block)
+            self.assertEqual(len(explanation.evidence_for(result, kind)), size)
+            self.assertEqual(len(block['items']), 10)
+
     def test_shared_checklist_and_multiple_sources(self):
         draft = explanation.Narrative(sentences=[
             sentence('example', '사고가 발생했어요.', ['M1'], ['누전차단기']),

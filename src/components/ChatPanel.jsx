@@ -30,17 +30,24 @@ function MeasureList({ measures }) {
   </ul>;
 }
 
-function Block({ message, question }) {
+const checklistPreview = 3;
+
+function Block({ message, question, expanded, onToggle }) {
   const { block } = message;
   if (block.kind === 'table') return <StatisticsCard question={question} scope={message.aggregation_scope}
     statistics={{ total: block.total, rows: block.rows, group_label: block.heading, grouped_total: block.grouped_total }}/>;
   const measures = block.kind === 'measures';
+  const extra = message.intent === 'checklist' ? block.items.length - checklistPreview : 0;
+  const items = extra > 0 && !expanded ? block.items.slice(0, checklistPreview) : block.items;
   return <section className="answer-card answer-measures">
     <h3>{message.intent === 'checklist' ? '작업 전 체크리스트' : measures ? '사고 예방 대책' : '반복된 사고 유형'}</h3>
-    <ol className="rag-measures">{block.items.map((item, index) => <li key={item.id}>
+    <ol className="rag-measures">{items.map((item, index) => <li key={item.id}>
       <ReviewText target={'item:' + index} text={measures ? item.text : item.name}>{measures ? item.text : item.name}</ReviewText>
       {item.case_codes?.length > 0 && <small className="answer-references">근거 {item.case_codes.join(', ')}</small>}
     </li>)}</ol>
+    {extra > 0 && <button type="button" className="checklist-toggle" aria-expanded={expanded} onClick={onToggle}>
+      {expanded ? '－ 접기' : `＋ 더보기 (${extra}개)`}
+    </button>}
   </section>;
 }
 
@@ -57,6 +64,7 @@ function caseResults(message) {
 
 function Answer({ message, onRetry, onFollowUp, compare, question }) {
   const [copyStatus, setCopyStatus] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const retrieved = caseResults(message);
   const measuresForAnswer = message.measures || [];
@@ -84,7 +92,8 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
         : <AnswerText text={content}/>}</ReviewText>
       {note && <small className="answer-references">{note}</small>}
     </section>
-    {message.block && message.block.kind !== 'cases' && <Block message={message} question={question}/>}
+    {message.block && message.block.kind !== 'cases' && <Block message={message} question={question}
+      expanded={expanded} onToggle={() => setExpanded(value => !value)}/>}
     {!references.length && message.evidence?.codes?.length > 0 && !['cases', 'measures'].includes(message.block?.kind) &&
       <small className="answer-references">근거 사례 {message.evidence.codes.join(', ')}</small>}
     {!message.block && <>
@@ -114,7 +123,9 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
     </>}
     {retrieved?.items.length > 0 && <CaseCards cases={retrieved.items} total={retrieved.total}
       query={retrieved.case_query} hasTable={message.block?.kind === 'table'}/>}
-    <AnswerReview/>
+    <AnswerReview onLocateItem={index => {
+      if (message.intent === 'checklist' && index >= checklistPreview) setExpanded(true);
+    }}/>
     {onFollowUp && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
       <button type="button" key={item.label} onClick={() => onFollowUp(item)}>{item.label}</button>)}</div>}
     {message.follow_up && <section className="answer-card answer-main"><h3>후속 질문</h3><AnswerText text={message.follow_up}/></section>}

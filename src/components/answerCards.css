@@ -269,3 +269,19 @@
   inset: -2px auto -2px 50%;
   border-left: 1px solid var(--muted);
 }
+
+.checklist-toggle {
+  display: block;
+  margin: .45rem auto 0;
+  padding: .35rem .8rem;
+  border: 0;
+  background: transparent;
+  color: var(--card-color);
+  font-size: .88rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.checklist-toggle:hover, .checklist-toggle:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}

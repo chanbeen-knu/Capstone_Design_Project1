@@ -15,6 +15,8 @@ function anonymous(message) {
   const cases = message.retrieved_cases?.items || (block?.kind === 'cases' ? items : []);
   const sample = metadata?.retrieval?.case_codes || [];
   const codes = [...new Set([
+    // Prioritize one source per action within the judge's evidence window.
+    ...items.flatMap(item => item.case_codes?.slice(0, 1) || []),
     ...(message.explanation_sources || []).flatMap(line => line.codes),
     ...(message.comparison_codes || []), ...(message.evidence?.codes || []),
     ...items.flatMap(item => item.case_codes || []),
@@ -135,7 +137,7 @@ export function ReviewText({ text, target = 'explanation', children }) {
   return <span className="review-prose">{parts}{text.slice(end)}</span>;
 }
 
-export default function AnswerReview() {
+export default function AnswerReview({ onLocateItem }) {
   const review = useContext(ReviewContext);
   if (!review) return null;
   const { id, result, pending, retry } = review;
@@ -160,6 +162,9 @@ export default function AnswerReview() {
           function locate() {
             if (target.startsWith('case:')) {
               review.pages.current.get(id)?.(target.slice(5));
+              requestAnimationFrame(() => jump(anchor));
+            } else if (target.startsWith('item:')) {
+              onLocateItem(Number(target.slice(5)));
               requestAnimationFrame(() => jump(anchor));
             } else jump(anchor);
           }

@@ -88,8 +88,11 @@ def records(result, kind):
 
 def evidence_for(result, kind):
     if kind in ('checklist', 'measures'):
+        items = result['block']['items']
+        if kind == 'checklist':
+            items = items[:rag.CHECKLIST_PREVIEW]
         return {f'M{i}': (dict(text=item['text']), item['case_codes'])
-                for i, item in enumerate(result['block']['items'], 1) if item.get('case_codes')}
+                for i, item in enumerate(items, 1) if item.get('case_codes')}
     fields = ['summary', 'work', 'object', 'accident', 'hazard']
     if kind == 'case_detail':
         fields.append('measures')

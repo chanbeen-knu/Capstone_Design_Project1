@@ -77,7 +77,12 @@ class TemplateTests(unittest.TestCase):
     def test_checklist(self):
         r = run(intent='checklist', conditions={'object': ['CO:비계']})
         self.assertIn('196건 중 172건', r['answer'])
-        self.assertEqual(len(r['block']['items']), 3)
+        items = r['block']['items']
+        self.assertEqual(len(items), 10)
+        self.assertEqual(len({item['text'] for item in items}), 10)
+        self.assertTrue(all(item['case_codes'] for item in items))
+        self.assertEqual([item['id'] for item in items[:3]],
+                         [item['id'] for item in o.measures({'object': ['CO:비계']}, [], 3)])
 
     def test_case_detail(self):
         code = 'SIF-C-0455'

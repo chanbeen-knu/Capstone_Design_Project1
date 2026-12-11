@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 import graph
 import query_graph
-from rag import GroupBy, classify
+from rag import CHECKLIST_LIMIT, CHECKLIST_PREVIEW, GroupBy, classify
 
 # shortcut: 범위 고정값. feat/neo4j-graph의 ontology/config/scope.yaml이 합쳐지면 거기서 읽을 것.
 SECTORS = ['C']
@@ -361,7 +361,7 @@ def run_template(intent, conditions, summary_terms, group_by, scope, code=None):
         return text, dict(kind='table', heading=heading, rows=display_rows, total=total, grouped_total=grouped_total), [], flows
 
     if intent in ('measures', 'checklist'):
-        rows = measures(conditions, summary_terms, 3 if intent == 'checklist' else 6)
+        rows = measures(conditions, summary_terms, CHECKLIST_LIMIT if intent == 'checklist' else 6)
         if not rows:
             what = ' · '.join(n['name'] for n in scope.get('control', [])) or '예방대책'
             return f"‘{label}’ 사망사고 {total:,}건에 연결된 {what}이 없어요.", None, [], []
@@ -545,7 +545,10 @@ def answer(client, model, question, history, plan=None):
             result['sources'] = block['items']
         if block['kind'] == 'measures':
             result['measures'] = block['items']
-        result['query_graph'] = graph_of(case_ids, scope, block)
+        graph_block = block
+        if intent == 'checklist':
+            graph_block = {**block, 'items': block['items'][:CHECKLIST_PREVIEW]}
+        result['query_graph'] = graph_of(case_ids, scope, graph_block)
     metadata['retrieval'] = dict(method='neo4j', elapsed_ms=round((perf_counter() - started) * 1000))
     return result
 

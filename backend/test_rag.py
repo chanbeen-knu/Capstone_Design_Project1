@@ -17,7 +17,7 @@ class StructuredOutputTests(unittest.TestCase):
     def test_retry_reports_excess_citations(self):
         client = Mock()
         client.chat.completions.create.side_effect = [
-            response(json.dumps(dict(measure_ids=['M1'] * 10))),
+            response(json.dumps(dict(measure_ids=['M1'] * 11))),
             response('{"measure_ids": []}'),
         ]
         calls = []
@@ -105,6 +105,14 @@ class VectorAggregateTests(unittest.TestCase):
         self.assertEqual(result['retrieved_cases']['items'], self.docs)
         self.assertEqual(result['measures'], [dict(id='M2', text='금속제 외함 접지 실시',
                                                    case_codes=[item['code'] for item in self.docs])])
+
+    def test_checklist_and_measures_have_separate_limits(self):
+        self.docs[0]['measures'] = '\n'.join(f'▶ 철근 운반 점검 항목 {i}' for i in range(10))
+        draft = rag.Draft(measure_ids=[f'M{i}' for i in range(10, 0, -1)])
+        for intent, limit in [('checklist', 10), ('measures', 6)]:
+            with patch('rag.structured', return_value=draft):
+                result = self.ask(rag.Plan(intent=intent), self.docs)
+            self.assertEqual([item['id'] for item in result['block']['items']], draft.measure_ids[:limit])
 
     def test_empty_results(self):
         result = self.ask(rag.Plan(intent='distribution'), [])
