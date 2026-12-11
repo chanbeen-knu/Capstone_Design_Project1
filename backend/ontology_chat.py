@@ -373,7 +373,6 @@ def run_template(intent, conditions, summary_terms, group_by, scope, code=None):
         else:
             text = (f"‘{label}’ 사망사고 {total:,}건에서 가장 많이 제시된 대책은 "
                     f"‘{rows[0]['text']}’이에요.")
-        first = cases(conditions, summary_terms)
         flows = [follow('실제 사고 사례', 'cases', conditions, summary_terms=summary_terms),
                  follow('왜 이런 사고가?', 'cause', conditions, summary_terms=summary_terms)]
         if 'control' not in conditions:
@@ -383,7 +382,7 @@ def run_template(intent, conditions, summary_terms, group_by, scope, code=None):
             flows.append(follow('반복된 유형', 'patterns', conditions, summary_terms=summary_terms))
         # fact: 체크리스트 첫 문장의 근거 (가장 큰 원인과 그 건수) — 문장의 숫자가 응답 안에 남도록
         fact = dict(hz[0], cases=total) if intent == 'checklist' and hz else None
-        return text, dict(kind='measures', items=rows, total=rows[0]['kinds'], fact=fact), [r['id'] for r in first], flows
+        return text, dict(kind='measures', items=rows, total=rows[0]['kinds'], fact=fact), [], flows
 
     if intent == 'patterns':
         rows = patterns(conditions, summary_terms)
@@ -516,14 +515,23 @@ def answer(client, model, question, history, plan=None):
                   summary_terms=summary_terms)
     if intent != 'case_detail' or (block and block['items'][0].get('pattern')):
         result['aggregation_scope'] = 'corpus'
+    if block and block['kind'] == 'cases':
+        result['retrieved_cases'] = dict(items=block['items'], total=block['total'], case_query=block.get('case_query'))
+    elif intent != 'case_detail':
+        total = block['total'] if block and block['kind'] == 'table' else count(conditions, summary_terms)
+        if total:
+            first_page = cases(conditions, summary_terms, limit=CASE_PAGE_SIZE)
+            result['retrieved_cases'] = dict(items=first_page, total=total,
+                                             case_query=dict(conditions=conditions, summary_terms=summary_terms))
     if block:
+        retrieved = result.get('retrieved_cases', dict(total=0, items=[]))
+        total_cases = retrieved['total']
         if intent == 'case_detail':
-            case_ids, total_cases = evidence_ids, 1
+            case_ids = evidence_ids
         else:
             query, params = case_set(conditions, summary_terms)
             case_ids = graph.run(query + 'RETURN collect(DISTINCT c.id)[0..50] AS ids', **params)[0]['ids']
-            total_cases = count(conditions, summary_terms)
-            evidence_ids = evidence_ids or [r['id'] for r in cases(conditions, summary_terms)]
+            evidence_ids = evidence_ids or [r['id'] for r in retrieved['items'][:3]]
         code_of = {r['id']: r['code'] for r in graph.run(
             'MATCH (c:AccidentCase) WHERE c.id IN $ids RETURN c.id AS id, c.code AS code', ids=evidence_ids)}
         result['evidence'] = dict(codes=[code_of[i] for i in evidence_ids if i in code_of][:3], total=total_cases)

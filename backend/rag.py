@@ -3,7 +3,7 @@ import json
 import logging
 import re
 from time import perf_counter
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -149,6 +149,7 @@ class VectorFollowUp(BaseModel):
     intent: Literal['distribution', 'cases', 'measures', 'checklist']
     case_ids: list[str] = Field(min_length=1, max_length=10)
     query: str = Field(max_length=4000)
+    scores: dict[str, Annotated[float, Field(ge=-1, le=1)]] = Field(default_factory=dict, max_length=10)
 
 
 # Only fields present in the construction archive can be grouped locally.
@@ -195,6 +196,7 @@ def answer(client, model, agent, question, history, plan=None):
         return result
 
     started = perf_counter()
+    scores = {}
     if plan:
         query = step.query
         docs = {doc['id']: doc for doc in vector_index.load_index()[0]}
@@ -202,13 +204,19 @@ def answer(client, model, agent, question, history, plan=None):
             result.update(status='expired', answer='검색 사례가 변경됐어요. 원래 질문으로 다시 검색해 주세요.')
             return result
         evidence = [docs[key] for key in step.case_ids]
+        scores = step.scores
     elif code:
         query = code[0]
         evidence = [doc for doc in vector_index.load_index()[0] if doc['code'] == query]
         result['intent'] = 'case_detail'
     else:
         query = ' '.join([*parsed.terms, *parsed.summary_terms, question])[:4000]
-        evidence = vector_index.retrieve(query)
+        evidence = []
+        for hit in vector_index.retrieve(query):
+            record = hit.copy()
+            if 'similarity' in record:
+                scores[record['id']] = record.pop('similarity')
+            evidence.append(record)
     by_id = {}
     for item in evidence:
         by_id.setdefault(item['id'], item)
@@ -224,8 +232,15 @@ def answer(client, model, agent, question, history, plan=None):
             result.update(status='limited', answer='전체 집계는 확인할 수 없어요. 검색된 사례가 없습니다.')
         return result
 
+    result['retrieved_cases'] = dict(items=items, total=len(items))
+    if scores.keys() == by_id.keys():
+        result['similarity_results'] = [
+            dict(code=item['code'], rank=rank, similarity=scores[item['id']])
+            for rank, item in enumerate(items, 1)
+        ]
+
     def follow(label, target):
-        return dict(label=label, plan=dict(intent=target, case_ids=list(by_id), query=query))
+        return dict(label=label, plan=dict(intent=target, case_ids=list(by_id), query=query, scores=scores))
 
     result['evidence'] = dict(codes=codes[:3], total=len(items))
     if aggregate or intent == 'cases':

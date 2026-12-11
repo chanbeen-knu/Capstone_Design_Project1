@@ -229,3 +229,43 @@
 
 .answer-narrative p { margin: .4rem 0; }
 .answer-narrative .answer-references { color: var(--muted); opacity: 1; line-height: 1.5; }
+
+.similarity-list {
+  display: grid;
+  gap: .65rem;
+  margin-top: .85rem;
+  font-size: .88rem;
+  font-variant-numeric: tabular-nums;
+}
+.similarity-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+.similarity-row {
+  display: grid;
+  grid-template-columns: 2.25em max-content minmax(0, 1fr) 3.65em;
+  align-items: center;
+  gap: clamp(.25rem, 1vw, .75rem);
+}
+.similarity-row > :last-child { text-align: right; }
+.similarity-row button {
+  background: transparent;
+  padding: .2rem 0;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.similarity-track {
+  position: relative;
+  height: .5rem;
+  border-radius: .35rem;
+  background: color-mix(in srgb, var(--ink) 10%, var(--surface));
+}
+.similarity-track > span { position: absolute; height: 100%; background: #397ac4; border-radius: inherit; }
+[data-theme=dark] .similarity-track > span { background: #84bafa; }
+.similarity-list[data-signed=true] .similarity-track::after {
+  content: '';
+  position: absolute;
+  inset: -2px auto -2px 50%;
+  border-left: 1px solid var(--muted);
+}

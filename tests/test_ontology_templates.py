@@ -27,6 +27,14 @@ class TemplateTests(unittest.TestCase):
     def test_cases_unit_work(self):
         self.assertEqual(run(intent='cases', conditions={'work': ['UW:2.3.1 철근 반입']})['block']['total'], 12)
 
+    def test_distribution_provides_pageable_cases(self):
+        result = run(intent='distribution', conditions={'work': ['WT:9. 터널공사']})
+        retrieved = result['retrieved_cases']
+        self.assertEqual(retrieved['total'], 36)
+        self.assertEqual(len(retrieved['items']), 5)
+        following = o.cases(**retrieved['case_query'], skip=5, limit=5)
+        self.assertEqual(len({item['code'] for item in retrieved['items'] + following}), 10)
+
     def test_distribution_work_hierarchy(self):
         block = run(intent='distribution', conditions={'work': ['WT:2. 철근콘크리트 공사']}, group_by='work')['block']
         self.assertEqual(block['total'], 433)
@@ -36,6 +44,8 @@ class TemplateTests(unittest.TestCase):
         r = run(intent='measures', conditions={'work': ['UW:2.3.1 철근 반입'], 'object': ['CO:굴착기']})
         self.assertEqual(r['evidence']['total'], 3)
         self.assertEqual(r['block']['total'], 6)
+        self.assertEqual(r['retrieved_cases']['total'], 3)
+        self.assertEqual(len(r['retrieved_cases']['items']), 3)
         self.assertEqual(sorted(r['evidence']['codes']), ['SIF-C-0455', 'SIF-C-0461', 'SIF-C-0462'])
 
     def test_object_category(self):

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import AnswerReview, { ReviewContext, ReviewText, TurnReview } from './AnswerReview';
 import Icon from './Icon';
-import { AnswerText, CaseCards, StatisticsCard } from './AnswerCards';
+import { AnswerText, CaseCards, SimilarityCard, StatisticsCard } from './AnswerCards';
 import QueryGraph from './QueryGraph';
 import SelectBox from './SelectBox';
 import { useSettings } from '../settings';
@@ -33,12 +33,6 @@ function Block({ message, question }) {
   const { block } = message;
   if (block.kind === 'table') return <StatisticsCard question={question} scope={message.aggregation_scope}
     statistics={{ total: block.total, rows: block.rows, group_label: block.heading, grouped_total: block.grouped_total }}/>;
-  if (block.kind === 'cases') {
-    // 이전에 저장한 조회는 후속 버튼에 동일한 검색 조건이 있습니다.
-    const savedPlan = message.intent === 'cases' && message.follow_ups?.find(({ plan }) =>
-      plan?.conditions && ['cases', 'patterns', 'measures'].includes(plan.intent))?.plan;
-    return <CaseCards retrieved={message.agent === 'vector'} cases={block.items} total={block.total} query={block.case_query || savedPlan || undefined}/>;
-  }
   const measures = block.kind === 'measures';
   return <section className="answer-card answer-measures">
     <h3>{message.intent === 'checklist' ? '작업 전 체크리스트' : measures ? '사고 예방 대책' : '반복된 사고 유형'}</h3>
@@ -47,6 +41,17 @@ function Block({ message, question }) {
       {item.case_codes?.length > 0 && <small className="answer-references">근거 {item.case_codes.join(', ')}</small>}
     </li>)}</ol>
   </section>;
+}
+
+// Stored conversations can predate the shared retrieval section.
+function caseResults(message) {
+  if (message.retrieved_cases) return message.retrieved_cases;
+  if (message.block?.kind === 'cases') {
+    const saved = message.intent === 'cases' && message.follow_ups?.find(({ plan }) =>
+      plan?.conditions && ['cases', 'patterns', 'measures'].includes(plan.intent))?.plan;
+    return { ...message.block, case_query: message.block.case_query || saved || undefined };
+  }
+  if (message.sources?.length) return { items: message.sources };
 }
 
 function visibleAnswer(message) {
@@ -59,6 +64,7 @@ function visibleAnswer(message) {
 function Answer({ message, onRetry, onFollowUp, compare, question }) {
   const [copyStatus, setCopyStatus] = useState('');
   const [graphOpen, setGraphOpen] = useState(false);
+  const retrieved = caseResults(message);
   const measuresForAnswer = message.measures || [];
   const content = message.explanation || visibleAnswer(message);
   const references = [...new Set([...(message.comparison_codes || []), ...(message.explanation_sources || []).flatMap(line => line.codes)])];
@@ -84,12 +90,9 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
         : <AnswerText text={content}/>}</ReviewText>
       {note && <small className="answer-references">{note}</small>}
     </section>
-    {message.block && <Block message={message} question={question}/>}
+    {message.block && message.block.kind !== 'cases' && <Block message={message} question={question}/>}
     {!references.length && message.evidence?.codes?.length > 0 && !['cases', 'measures'].includes(message.block?.kind) &&
       <small className="answer-references">근거 사례 {message.evidence.codes.join(', ')}</small>}
-    <AnswerReview/>
-    {onFollowUp && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
-      <button type="button" key={item.label} onClick={() => onFollowUp(item)}>{item.label}</button>)}</div>}
     {!message.block && <>
     <StatisticsCard statistics={message.statistics} question={question}/>
     {message.agent === 'ontology' && message.intent === 'advice' && message.statistics?.top_accidents?.length > 0
@@ -114,8 +117,12 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
         </section>;
       })
       : message.measures?.length > 0 && <section className="answer-card answer-measures"><h3>사고 예방 대책</h3><MeasureList measures={message.measures}/></section>}
-    {message.sources?.length > 0 && <CaseCards cases={message.sources}/>}
     </>}
+    {retrieved?.items.length > 0 && <CaseCards cases={retrieved.items} total={retrieved.total}
+      query={retrieved.case_query} hasTable={message.block?.kind === 'table'}/>}
+    <AnswerReview/>
+    {onFollowUp && message.follow_ups?.length > 0 && <div className="follow-ups">{message.follow_ups.map(item =>
+      <button type="button" key={item.label} onClick={() => onFollowUp(item)}>{item.label}</button>)}</div>}
     {message.follow_up && <section className="answer-card answer-main"><h3>후속 질문</h3><AnswerText text={message.follow_up}/></section>}
     {/* 근거 그래프: 답변 맨 아래, 펼칠 때만 그림 */}
     {message.agent === 'ontology' && message.query_graph && <details className="answer-card answer-evidence rag-sources"
@@ -125,6 +132,8 @@ function Answer({ message, onRetry, onFollowUp, compare, question }) {
         ? <p role="status">{message.query_graph.error}</p>
         : <QueryGraph graph={message.query_graph}/>)}
     </details>}
+    {message.agent === 'vector' && message.similarity_results?.length > 0 && retrieved &&
+      <SimilarityCard results={message.similarity_results} cases={retrieved.items}/>}
     {!message.failed && <button type="button" className="copy-button" onClick={copy} aria-label="답변 복사" title={copyStatus || '답변 복사'}><Icon name="copy" size={15}/>{copyStatus && <span>{copyStatus}</span>}</button>}
     {message.failed && <button type="button" className="secondary-button" onClick={onRetry}>이 답변 다시 시도</button>}
   </article>;

@@ -3,6 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 import rag
 
 
@@ -76,6 +78,25 @@ class VectorAggregateTests(unittest.TestCase):
             retrieve.assert_not_called()
         self.assertEqual(answer['sources'], self.docs)
         self.assertEqual(answer['block']['total'], 3)
+
+    def test_similarity_preserves_order_and_scores_without_mutating_index(self):
+        vectors = np.array([[0, 1], [1, 0], [-1, 0]], dtype=np.float32)
+        with patch('vector_index.load_index', return_value=(self.docs, vectors)), patch(
+                'vector_index.embed', return_value=np.array([[1, 0]])) as embed, patch(
+                'rag.classify', return_value=rag.Plan(intent='cases')):
+            first = rag.answer(None, None, 'vector', '건설업 사례', [])
+            step = first['follow_ups'][0]
+            follow = rag.answer(None, None, 'vector', step['label'], [], step['plan'])
+            direct = rag.answer(None, None, 'vector', 'SIF-C-0001', [])
+        embed.assert_called_once()
+        self.assertEqual(first['similarity_results'], [
+            dict(rank=1, code='SIF-C-0002', similarity=1),
+            dict(rank=2, code='SIF-C-0001', similarity=0),
+            dict(rank=3, code='SIF-C-0003', similarity=-1)])
+        self.assertEqual(first['similarity_results'], follow['similarity_results'])
+        self.assertEqual(first['retrieved_cases'], follow['retrieved_cases'])
+        self.assertNotIn('similarity_results', direct)
+        self.assertTrue(all('similarity' not in doc for doc in self.docs))
 
     def test_empty_results(self):
         result = self.ask(rag.Plan(intent='distribution'), [])

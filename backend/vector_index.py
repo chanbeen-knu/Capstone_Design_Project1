@@ -130,8 +130,9 @@ def retrieve(query):
     query_vector = embed([query], models()[1])[0]
     if vectors.shape[1] != len(query_vector):
         raise IndexUnavailable('검색 모델과 벡터 인덱스의 차원이 일치하지 않습니다.')
-    ranked = np.argsort(-(vectors @ query_vector), kind='stable')[:10]
-    return [docs[i] for i in ranked]
+    similarities = vectors @ query_vector
+    ranked = np.argsort(-similarities, kind='stable')[:10]
+    return [dict(docs[i], similarity=float(np.clip(similarities[i], -1, 1))) for i in ranked]
 
 
 if __name__ == '__main__':

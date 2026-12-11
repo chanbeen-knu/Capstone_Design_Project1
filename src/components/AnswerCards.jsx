@@ -69,15 +69,85 @@ function CaseButton({ record, openCase }) {
   </button>;
 }
 
-export function CaseCards({ cases, total, query, retrieved }) {
-  const [page, setPage] = useState(0);
-  useCasePage(cases, setPage, casePageSize);
-  const [pages, setPages] = useState({});
+function useCaseDialog() {
   const [selected, setSelected] = useState(null);
   const dialog = useRef(null);
   const trigger = useRef(null);
   const titleId = useId();
   const detail = selected && casePresentation(selected);
+
+  useLayoutEffect(() => {
+    if (selected && dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, [selected]);
+
+  function openCase(event, record) {
+    trigger.current = event.currentTarget;
+    setSelected(record);
+  }
+
+  function closeCase() {
+    setSelected(null);
+    trigger.current?.focus({ preventScroll: true });
+    trigger.current = null;
+  }
+
+  const caseDialog = createPortal(<dialog className="answer-case-dialog" ref={dialog} aria-labelledby={titleId}
+      onClose={closeCase} onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+      <div className="answer-case-detail">
+        <header>
+          <h2 id={titleId}>{detail?.title}</h2>
+          <form method="dialog"><button className="secondary-button" type="submit">닫기</button></form>
+        </header>
+        {selected && <>
+          <dl>
+            <div><dt>사고사례 번호</dt><dd>{selected.code || selected.id}</dd></div>
+            {detail.date && <div><dt>사고 시기</dt><dd>{detail.date}</dd></div>}
+            {detail.accident && <div><dt>재해종류</dt><dd>{detail.accident}</dd></div>}
+          </dl>
+          <h3>사고 개요</h3><p>{selected.summary || '등록된 사고 개요가 없습니다.'}</p>
+          {selected.hazard && <><h3>재해유발요인</h3><p>{selected.hazard}</p></>}
+          {selected.measures && <><h3>사고 예방 대책</h3><p>{selected.measures}</p></>}
+          {selected.pattern && <><h3>같은 유형</h3><p>{selected.pattern}</p></>}
+        </>}
+      </div>
+    </dialog>, document.body);
+  return { openCase, caseDialog };
+}
+
+export function SimilarityCard({ results, cases }) {
+  const { openCase, caseDialog } = useCaseDialog();
+  const records = new Map(cases.map(record => [record.code, record]));
+  const ranked = results.filter(item => records.has(item.code) && Number.isFinite(item.similarity));
+  if (!ranked.length) return null;
+  const signed = ranked.some(item => item.similarity < 0);
+  return <details className="answer-card answer-evidence rag-sources">
+    <summary>검색 유사도 보기</summary>
+    <div className="similarity-list" data-signed={signed}>
+      <div className="similarity-heading"><strong>벡터 검색 결과 · 상위 {ranked.length}건</strong>
+        <small>코사인 유사도</small></div>
+      {ranked.map(({ code, rank, similarity }) => (
+        <div className="similarity-row" key={code}>
+          <span>{rank}위</span>
+          <button type="button" aria-haspopup="dialog" onClick={event => openCase(event, records.get(code))}>{code}</button>
+          <span className="similarity-track" aria-hidden="true">
+            <span style={{ width: Math.abs(similarity) * (signed ? 50 : 100) + '%',
+              insetInlineStart: signed ? (50 + Math.min(0, similarity) * 50) + '%' : 0 }}/>
+          </span>
+          <span>{similarity.toFixed(3)}</span>
+        </div>
+      ))}
+      <small>검색 문장과 사고 기록의 의미적 유사도예요. 1에 가까울수록 더 비슷해요.</small>
+    </div>
+    {caseDialog}
+  </details>;
+}
+
+export function CaseCards({ cases, total, query, hasTable }) {
+  const totalMark = useReviewMark('total');
+  const [page, setPage] = useState(0);
+  useCasePage(cases, setPage, casePageSize);
+  const [pages, setPages] = useState({});
+  const { openCase, caseDialog } = useCaseDialog();
   const totalCount = query && validCount(total) ? total : cases.length;
   const pageCount = Math.ceil(totalCount / casePageSize);
   const offset = page * casePageSize;
@@ -115,24 +185,9 @@ export function CaseCards({ cases, total, query, retrieved }) {
     });
   }
 
-  useLayoutEffect(() => {
-    if (selected && dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, [selected]);
-
-  function openCase(event, record) {
-    trigger.current = event.currentTarget;
-    setSelected(record);
-  }
-
-  function closeCase() {
-    setSelected(null);
-    trigger.current?.focus({ preventScroll: true });
-    trigger.current = null;
-  }
-
   return <section className="answer-card answer-cases">
     <header className="answer-case-header">
-      <h3 {...useReviewMark('total')}>{retrieved ? '검색된 사례' : '사고 사례'} <span>({retrieved ? '' : '총 '}{countText(totalCount)}건)</span></h3>
+      <h3 {...(hasTable ? {} : totalMark)}>검색된 사례 <span>({countText(totalCount)}건)</span></h3>
       {pageCount > 1 && <nav className="answer-case-pages" aria-label="사고 사례 페이지">
         <button className="secondary-button" type="button" aria-label="이전 사례 페이지" disabled={page === 0}
           onClick={() => setPage(page - 1)}><Icon name="chevronLeft" size={16}/></button>
@@ -151,26 +206,7 @@ export function CaseCards({ cases, total, query, retrieved }) {
       </div>}
       {result?.items?.length === 0 && <p role="status">이 페이지에 표시할 사고 사례가 없어요.</p>}
     </div>
-    {createPortal(<dialog className="answer-case-dialog" ref={dialog} aria-labelledby={titleId}
-      onClose={closeCase} onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
-      <div className="answer-case-detail">
-        <header>
-          <h2 id={titleId}>{detail?.title}</h2>
-          <form method="dialog"><button className="secondary-button" type="submit">닫기</button></form>
-        </header>
-        {selected && <>
-          <dl>
-            <div><dt>사고사례 번호</dt><dd>{selected.code || selected.id}</dd></div>
-            {detail.date && <div><dt>사고 시기</dt><dd>{detail.date}</dd></div>}
-            {detail.accident && <div><dt>재해종류</dt><dd>{detail.accident}</dd></div>}
-          </dl>
-          <h3>사고 개요</h3><p>{selected.summary || '등록된 사고 개요가 없습니다.'}</p>
-          {selected.hazard && <><h3>재해유발요인</h3><p>{selected.hazard}</p></>}
-          {selected.measures && <><h3>사고 예방 대책</h3><p>{selected.measures}</p></>}
-          {selected.pattern && <><h3>같은 유형</h3><p>{selected.pattern}</p></>}
-        </>}
-      </div>
-    </dialog>, document.body)}
+    {caseDialog}
   </section>;
 }
 

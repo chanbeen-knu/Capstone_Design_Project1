@@ -11,6 +11,7 @@ export const ReviewContext = createContext(null);
 function anonymous(message) {
   const { block, metadata } = message;
   const items = block?.items || [];
+  const cases = message.retrieved_cases?.items || (block?.kind === 'cases' ? items : []);
   const sample = metadata?.retrieval?.case_codes || [];
   const codes = [...new Set([
     ...(message.explanation_sources || []).flatMap(line => line.codes),
@@ -20,7 +21,7 @@ function anonymous(message) {
   return {
     explanation: message.explanation || message.content,
     codes, sample, retrieved: sample.length > 0 && metadata.retrieval.method !== 'code',
-    cards: block?.kind === 'cases' ? items.map(item => item.code).filter(Boolean) : [],
+    cards: cases.map(item => item.code).filter(Boolean),
     items: ['patterns', 'measures'].includes(block?.kind) ? items.map(item => item.text || item.name) : [],
     derived: block?.kind === 'patterns',
     rows: (block?.rows || []).map(({ label, count, percent }) => ({ label, count, percent })),
