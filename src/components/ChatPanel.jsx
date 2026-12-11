@@ -1,3 +1,4 @@
+import { visibleAnswer } from './visibleAnswer';
 import { useEffect, useRef, useState } from 'react';
 import AnswerReview, { ReviewContext, ReviewText, TurnReview } from './AnswerReview';
 import Icon from './Icon';
@@ -54,19 +55,12 @@ function caseResults(message) {
   if (message.sources?.length) return { items: message.sources };
 }
 
-function visibleAnswer(message) {
-  if (message.agent === 'vector') return message.content.replace(/(?:[ \t]+\[\d+\])+(?=\s*$)/gm, '');
-  if (message.intent === 'checklist') return message.content.replace(
-    /\s*(?:꼭 지킬|가장 많이 제시된 대책)\s*\d+가지(?:예요|에요|입니다)[.!?]?/g, '');
-  return message.content;
-}
-
 function Answer({ message, onRetry, onFollowUp, compare, question }) {
   const [copyStatus, setCopyStatus] = useState('');
   const [graphOpen, setGraphOpen] = useState(false);
   const retrieved = caseResults(message);
   const measuresForAnswer = message.measures || [];
-  const content = message.explanation || visibleAnswer(message);
+  const content = visibleAnswer(message);
   const references = [...new Set([...(message.comparison_codes || []), ...(message.explanation_sources || []).flatMap(line => line.codes)])];
   const note = [message.retrieval_note, references.join(', ')].filter(Boolean).join(' · ');
   async function copy() {

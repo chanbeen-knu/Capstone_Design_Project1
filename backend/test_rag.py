@@ -15,25 +15,24 @@ def response(content, finish_reason='stop'):
 
 class StructuredOutputTests(unittest.TestCase):
     def test_retry_reports_excess_citations(self):
-        statement = dict(text='사고 사례입니다.', case_ids=['case'] * 10, quotes=['원문 구절'] * 10)
         client = Mock()
         client.chat.completions.create.side_effect = [
-            response(json.dumps(dict(statements=[statement]))),
-            response('{"statements": []}'),
+            response(json.dumps(dict(measure_ids=['M1'] * 10))),
+            response('{"measure_ids": []}'),
         ]
         calls = []
         rag.structured(client, 'test', rag.Draft, '답변', {}, calls, 'answer')
         errors = calls[0]['validation_errors']
-        self.assertEqual(errors[0]['loc'], ('statements', 0, 'case_ids'))
+        self.assertEqual(errors[0]['loc'], ('measure_ids',))
         retry = client.chat.completions.create.call_args.kwargs
-        self.assertIn('case_ids', retry['messages'][-1]['content'])
+        self.assertIn('measure_ids', retry['messages'][-1]['content'])
         self.assertNotIn('input', errors[0])
         self.assertTrue(calls[1]['schema_valid'])
 
     def test_truncated_json_gets_larger_retry_budget(self):
         client = Mock()
         client.chat.completions.create.side_effect = [
-            response('{"statements": [', 'length'), response('{"statements": []}')]
+            response('{"measure_ids": [', 'length'), response('{"measure_ids": []}')]
         rag.structured(client, 'test', rag.Draft, '답변', {}, [], 'answer')
         self.assertEqual(client.chat.completions.create.call_args.kwargs['max_tokens'], 3600)
 
@@ -97,6 +96,15 @@ class VectorAggregateTests(unittest.TestCase):
         self.assertEqual(first['retrieved_cases'], follow['retrieved_cases'])
         self.assertNotIn('similarity_results', direct)
         self.assertTrue(all('similarity' not in doc for doc in self.docs))
+
+    def test_measure_selection_uses_only_originals_and_preserves_ranking(self):
+        for item in self.docs:
+            item['measures'] = '▶ 누전차단기 설치 확인\n▶ 금속제 외함 접지 실시'
+        with patch('rag.structured', return_value=rag.Draft(measure_ids=['M2', 'M2', 'M999'])):
+            result = self.ask(rag.Plan(intent='checklist'), self.docs)
+        self.assertEqual(result['retrieved_cases']['items'], self.docs)
+        self.assertEqual(result['measures'], [dict(id='M2', text='금속제 외함 접지 실시',
+                                                   case_codes=[item['code'] for item in self.docs])])
 
     def test_empty_results(self):
         result = self.ask(rag.Plan(intent='distribution'), [])

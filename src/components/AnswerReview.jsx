@@ -1,3 +1,4 @@
+import { visibleAnswer } from './visibleAnswer';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import './answerReview.css';
 
@@ -19,7 +20,7 @@ function anonymous(message) {
     ...items.flatMap(item => item.case_codes || []),
   ])];
   return {
-    explanation: message.explanation || message.content,
+    explanation: visibleAnswer(message),
     codes, sample, retrieved: sample.length > 0 && metadata.retrieval.method !== 'code',
     cards: cases.map(item => item.code).filter(Boolean),
     items: ['patterns', 'measures'].includes(block?.kind) ? items.map(item => item.text || item.name) : [],

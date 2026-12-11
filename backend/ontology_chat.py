@@ -482,6 +482,7 @@ def answer(client, model, question, history, plan=None):
     if text is None and conditions and summary_terms:  # 분류 조건 위의 개요 검색어 때문에 0건이면 검색어를 빼고 다시
         dropped, summary_terms = dropped + summary_terms, []
         text, block, evidence_ids, flows = run_template(intent, conditions, summary_terms, group_by, scope)
+    notices = []
     if text is None:  # 0건
         dim, parents = relax(conditions, summary_terms)
         if dim:
@@ -491,7 +492,8 @@ def answer(client, model, question, history, plan=None):
             conditions = with_cond(conditions, dim, parents)
             scope = {d: names_of(ids) for d, ids in conditions.items()}
             text, block, evidence_ids, flows = run_template(intent, conditions, summary_terms, group_by, scope)
-            text = f"‘{before}’ 사망사고 기록은 확인되지 않아 {DIM_TITLE[dim]}을(를) 한 단계 넓혀 찾았어요. " + text
+            notices.append(f"‘{before}’ 사망사고 기록은 확인되지 않아 {DIM_TITLE[dim]} 범위를 한 단계 넓혀 찾았어요.")
+            text = notices[0] + " " + text
         elif unresolved:
             text = f"‘{', '.join(unresolved)}’은(는) 분류에서 확인하지 못했고, 사고 개요에서도 찾지 못했어요. 다른 표현으로 물어봐 주세요."
         else:
@@ -502,15 +504,19 @@ def answer(client, model, question, history, plan=None):
                                 {k: v for k, v in conditions.items() if k != d}, summary_terms=summary_terms,
                                 group_by=group_by) for d in conditions]
     if dropped:
-        text += f" (‘{', '.join(dropped)}’은(는) 분류에 없어 조건에서 뺐어요.)"
+        notices.append(f"(‘{', '.join(dropped)}’은(는) 분류에 없어 조건에서 뺐어요.)")
+        text += " " + notices[-1]
     if unresolved and block:
-        text += f" (‘{', '.join(unresolved)}’은(는) 분류에 없어 사고 개요에서 찾았어요.)"
+        notices.append(f"(‘{', '.join(unresolved)}’은(는) 분류에 없어 사고 개요에서 찾았어요.)")
+        text += " " + notices[-1]
     narrow = [t for t in summary_terms if t not in unresolved]
     if narrow and conditions and block:  # 분류 조건 위에 개요 글자 조건이 얹히면 몰래 좁히지 않고 알리고, 뺄 수 있게
-        text += f" (사고 개요에 ‘{', '.join(narrow)}’이(가) 들어간 사례로 좁혔어요.)"
+        notices.append(f"(사고 개요에 ‘{', '.join(narrow)}’이(가) 들어간 사례로 좁혔어요.)")
+        text += " " + notices[-1]
         flows = [follow('개요 조건 빼고 보기', intent, conditions, group_by=group_by)] + flows
 
     # conditions: 실제로 조회에 쓴 노드 ID (평가 채점·디버깅용, experiment/run.py)
+    metadata.update(subject=re.sub(r'(^| · )\d+(?:\.\d+)*\.?\s+', r'\1', label_of(scope)), notices=notices)
     result.update(intent=intent, answer=text, block=block, follow_ups=flows[:3], conditions=conditions,
                   summary_terms=summary_terms)
     if intent != 'case_detail' or (block and block['items'][0].get('pattern')):
